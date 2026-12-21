@@ -6,6 +6,8 @@ real, in a temporary folder. No agent runs.
 Run from Writer/: python3 -m unittest discover -s tests
 """
 
+from __future__ import annotations   # the annotations name the writer's classes, which may not be importable
+
 import random
 import subprocess
 import sys
@@ -55,10 +57,12 @@ def conflict(patch_set: int) -> dict:
 
 
 def change(messages: list[dict], patch_set: int, owner: int = ME, task: str = "Task: clean-up",
-           status: str = "NEW") -> dict:
-    return {"_number": 5, "status": status, "work_in_progress": False, "owner": {"_account_id": owner},
-            "current_revision": f"rev{patch_set}", "messages": messages,
-            "revisions": {f"rev{patch_set}": {"_number": patch_set, "commit": {"message": f"Title\n\n{task}\n"}}}}
+           status: str = "NEW", uploader: int | None = None) -> dict:
+    """A change; its latest patch set uploaded by its owner, unless `uploader` says otherwise."""
+    return {"_number": 5, "id": "PhyslibFrontier~5", "subject": "Title", "status": status, "work_in_progress": False,
+            "owner": {"_account_id": owner}, "current_revision": f"rev{patch_set}", "messages": messages,
+            "revisions": {f"rev{patch_set}": {"_number": patch_set, "uploader": {"_account_id": uploader or owner},
+                                              "commit": {"message": f"Title\n\n{task}\n"}}}}
 
 
 CLAIM_DAY = "2026-01-05"   # long enough ago that any claim deadline has passed
@@ -517,6 +521,379 @@ def others_unchecked(world):
 @steps.step("another writer's change was sent back, after passing the security check")
 def others_checked(world):
     world.changes.append(change([verdict(1, SENT_BACK)], 1, owner=OTHER))
+
+
+@steps.step("my change was sent back before the security check ran")
+def my_unchecked(world):
+    world.changes.append(change([verdict(1, "Verified-1")], 1))
+
+
+@steps.step("my change was sent back before the security check ran, its latest patch set uploaded by someone else")
+def my_unchecked_by_other(world):
+    world.changes.append(change([verdict(1, "Verified-1")], 1, uploader=OTHER))
+
+
+@steps.step("my change was sent back after passing the security check, its latest patch set uploaded by someone else")
+def my_checked_by_other(world):
+    world.changes.append(change([verdict(1, SENT_BACK)], 1, uploader=OTHER))
+
+
+@steps.step("I ask the writer to revise it with --change")
+def ask_for_it(world):
+    try:
+        world.picked, world.refusal = main.first_revisable(world.changes, TASKS, me=ME, number=5), None
+    except SystemExit as stop:
+        world.picked, world.refusal = None, str(stop)
+
+
+@steps.step("it refuses, saying that patch set hasn't passed the security check")
+def refuses_unchecked(world):
+    assert world.picked is None and "hasn't passed the security check" in (world.refusal or ""), world.refusal
+
+
+# ------------------------------------------------------------ whose feedback reaches the agent
+
+REVIEWER_ACCOUNT, STRANGER = 9, 3
+
+
+def sent_back_with_feedback(world, owner: int, writers: dict[str, dict]) -> None:
+    """A sent-back change with a message and a comment on its latest patch set from each of `writers`."""
+    found = change([], 1, owner=owner)
+    world.comments = {"PhyslibFrontier/A.lean": []}
+    for name, account in writers.items():
+        tag = changelog.REVIEWER if name == "the reviewer" else ""
+        found["messages"].append({**message(1, tag, f"Message from {name}.", 1), "author": account})
+        world.comments["PhyslibFrontier/A.lean"].append(
+            {"patch_set": 1, "line": 3, "message": f"Comment from {name}.", "author": account})
+    world.changes.append(found)
+
+
+def reviewer_account() -> dict:
+    return {"_account_id": REVIEWER_ACCOUNT, "username": CONFIG["gerrit"]["reviewer_accounts"][0]}
+
+
+@steps.step("my change was sent back, with feedback from the reviewer, from me and from a stranger")
+def mine_with_feedback(world):
+    sent_back_with_feedback(world, ME, {"the reviewer": reviewer_account(), "me": {"_account_id": ME, "username": "me"},
+                                        "a stranger": {"_account_id": STRANGER, "username": "stranger"}})
+
+
+@steps.step("someone else's change was sent back, with feedback from the reviewer, from its owner and from a stranger")
+def theirs_with_feedback(world):
+    sent_back_with_feedback(world, OTHER, {"the reviewer": reviewer_account(),
+                                           "its owner": {"_account_id": OTHER, "username": "owner"},
+                                           "a stranger": {"_account_id": STRANGER, "username": "stranger"}})
+
+
+@steps.step("the writer gathers the feedback for the agent")
+def gathers_feedback(world):
+    with mock.patch.object(main, "gerrit_get", lambda cfg, env, path: world.comments):
+        world.feedback = main.review_feedback({}, {}, world.changes[-1], ["PhyslibFrontier/A.lean"], ME, CONFIG)
+
+
+def reads_from(world, name: str) -> bool:
+    return f"Message from {name}." in world.feedback and f"Comment from {name}." in world.feedback
+
+
+@steps.step("the agent reads the reviewer's feedback and mine")
+def reads_mine(world):
+    assert reads_from(world, "the reviewer") and reads_from(world, "me"), world.feedback
+
+
+@steps.step("the agent reads the reviewer's feedback and its owner's")
+def reads_owners(world):
+    assert reads_from(world, "the reviewer") and reads_from(world, "its owner"), world.feedback
+
+
+@steps.step("not the stranger's")
+def not_strangers(world):
+    assert "from a stranger" not in world.feedback, world.feedback
+
+
+# ------------------------------------------------------------ a round, with the agent, Docker and Gerrit replaced
+
+def run_a_round(world, ci_passes: bool, review_passes: bool, infra_error=None):
+    """main._round on a clean-up with a stand-in agent that submits every time it is started (or, with
+    `infra_error`, hits that problem first), stand-in CI and self-review results, and no Gerrit."""
+    import sandbox as writer_sandbox
+    cfg = tomllib.loads((WRITER / "writer.toml").read_text())
+    workspace = mock.Mock(root=world.dir)
+    workspace.changes.return_value = (["PhyslibFrontier/A.lean"], [])
+    workspace.push.return_value = "remote: https://frontier.example/c/PhyslibFrontier/+/7"
+    box = mock.Mock(runtime="runsc")
+    box.run_ci.return_value = [("build", writer_sandbox.Result(0 if ci_passes else 1, "error: it fails"))]
+    review = mock.Mock()   # the full review, then checks of its points
+    review.run.return_value = review.check.return_value = {
+        "passed": review_passes, "error": None, "security": {"decision": "pass"},
+        "pages": {"Style.md": {"score": 5 if review_passes else 4}}}
+    world.attempts, world.logged = 0, []
+
+    def agent_run(cfg, system, note, ctx, tools, document):
+        world.attempts += 1
+        if infra_error:
+            ctx.infra_error = infra_error
+        ctx.submission = {"title": "Tidy up", "description": "What it does."}
+        return ctx.submission
+    backend = mock.Mock(run=agent_run, label=lambda cfg: "a stand-in agent")
+    args = types.SimpleNamespace(no_upload=False, note="", question=None, direction=None, paper=None)
+    with mock.patch.multiple(main, Workspace=mock.Mock(return_value=workspace), Sandbox=mock.Mock(return_value=box),
+                             directions_in=lambda ws, rev: {}, log=lambda text: world.logged.append(str(text))), \
+            mock.patch.object(main.agents, "backend", return_value=backend), \
+            mock.patch.object(main.handbook, "for_task", return_value={"Code": {"Style.md": "rules"}}), \
+            mock.patch.multiple(main.local_review, LocalReview=mock.Mock(return_value=review),
+                                report=lambda result: "Findings.", distance=lambda result: 3,
+                                shortfall=lambda result: "a page scores 4", fingerprint=lambda change: "f"), \
+            mock.patch.object(main.local_review.ai, "describe_change", return_value="the change"):
+        try:
+            world.result, world.raised = main._round(
+                args, "clean-up", True, cfg, CONFIG, TASKS, "https://frontier.example/PhyslibFrontier", CORE["core"],
+                "claude", {"GIT_NAME": "Me", "GIT_EMAIL": "me@example.com", "GERRIT_USER": "me"},
+                {"permissions": ["./PhyslibFrontier/**"]}, None), None
+        except writer_sandbox.InfraError as error:
+            world.result, world.raised = None, error
+    world.workspace = workspace
+
+
+@steps.step("the CI checks will keep failing on the agent's change")
+def ci_keeps_failing(world):
+    world.ci_passes, world.review_passes = False, False
+
+
+@steps.step("the CI checks will pass, but the self-review will keep finding the same points")
+def review_keeps_failing(world):
+    world.ci_passes, world.review_passes = True, False
+
+
+@steps.step("the agent keeps submitting it")
+def keeps_submitting(world):
+    run_a_round(world, world.ci_passes, world.review_passes)
+
+
+@steps.step("the writer stops after {n} attempts")
+def stops_after(world, n):
+    assert world.attempts == int(n), world.attempts
+
+
+@steps.step("the change is not uploaded")
+def not_uploaded(world):
+    world.workspace.push.assert_not_called()
+    assert world.result == 1, world.result
+
+
+@steps.step("the change is uploaded for review")
+def uploaded(world):
+    world.workspace.push.assert_called_once()
+    assert world.result == 0, world.result
+
+
+# ------------------------------------------------------------ problems on this computer
+
+def infra_error(text: str):
+    import sandbox as writer_sandbox
+    return writer_sandbox.InfraError(text)
+
+
+@steps.step("Docker will fail to start the sandbox")
+def docker_fails(world):
+    import sandbox as writer_sandbox
+    box = writer_sandbox.Sandbox.__new__(writer_sandbox.Sandbox)
+    box.cfg, box.user, box.runtime = {"command_timeout_minutes": 1, "cpus": 1, "memory": "1g", "pids": 64,
+                                      "image": "image"}, "1:1", None
+    world.box = box
+    world.docker_answer = subprocess.CompletedProcess([], 125, stdout=b"docker: Error response from daemon.")
+
+
+@steps.step("the agent runs a command")
+def agent_runs_command(world):
+    import sandbox as writer_sandbox
+    world.ctx = Context(workspace=mock.Mock(), sandbox=world.box, may_change=lambda path: True, check=lambda: "",
+                        can_update_dependencies=False, output_characters=10000, log=lambda text: None)
+    with mock.patch.object(world.box, "_ensure_dependencies", return_value=None), \
+            mock.patch.object(world.box, "_work_mounts", return_value=[]), \
+            mock.patch.object(writer_sandbox.subprocess, "run", return_value=world.docker_answer):
+        world.said = tool(world.ctx, "run").call({"command": "lake build"})
+
+
+@steps.step("the agent is told to stop, as the problem isn't in its change")
+def told_to_stop(world):
+    assert "not in your change" in world.said and "Stop now" in world.said, world.said
+    assert "Exit code" not in world.said, world.said
+
+
+@steps.step("the round stops with that problem, whatever the agent submits")
+def round_stops(world):
+    run_a_round(world, ci_passes=True, review_passes=True, infra_error=world.ctx.infra_error)
+    assert world.raised is world.ctx.infra_error and "exit code 125" in str(world.raised), world.raised
+    world.workspace.push.assert_not_called()
+
+
+@steps.step("a round will stop because Docker's disk is full")
+def round_will_stop(world):
+    world.problem = infra_error("Docker's disk has 3 GB free; the download needs about 15 GB.")
+
+
+def run_work(world, loop: bool):
+    world.logged, world.slept = [], []
+
+    def run_round(*args):
+        raise world.problem
+
+    def sleep(seconds):
+        world.slept.append(seconds)
+        raise KeyboardInterrupt   # stop the loop here
+    args = types.SimpleNamespace(work_task=None, loop=loop, question=None, direction=None, paper=None,
+                                 no_upload=False, change=None, agent=None)
+    with mock.patch.multiple(main, run_round=run_round, relaunch=lambda: None,
+                             log=lambda text: world.logged.append(str(text))), \
+            mock.patch.object(main.time, "sleep", sleep):
+        world.result = main.work(args, CORE, CONFIG, TASKS, "https://frontier.example/PhyslibFrontier")
+
+
+@steps.step("I run the writer's work command")
+def run_work_once(world):
+    run_work(world, loop=False)
+
+
+@steps.step("I run the writer's work command with --loop")
+def run_work_loop(world):
+    run_work(world, loop=True)
+
+
+@steps.step("it says Docker's disk is full, and stops")
+def says_and_stops(world):
+    assert world.result == 1 and world.slept == [], (world.result, world.slept)
+    assert any("Docker's disk has 3 GB free" in line for line in world.logged), world.logged
+
+
+@steps.step("it says Docker's disk is full, and waits {minutes} minutes before the next round")
+def says_and_waits(world, minutes):
+    assert world.slept == [int(minutes) * 60], world.slept
+    assert any("Docker's disk has 3 GB free" in line for line in world.logged), world.logged
+
+
+# ------------------------------------------------------------ the dependencies' disk
+
+DEPENDENCY_FILES = {"lean-toolchain": "leanprover/lean4:v4.36.0\n", "lakefile.toml": 'name = "PhyslibFrontier"\n',
+                    "lake-manifest.json": '{"version": "1.1.0", "packages": []}'}
+
+
+class FakeDocker:
+    """`docker` as the writer's sandbox calls it, keeping track of volumes and downloads."""
+
+    def __init__(self):
+        self.volumes, self.downloads, self.free_gb = set(), 0, 100
+
+    def __call__(self, args, **kwargs):
+        code, out = 0, ""
+        if args[1:3] == ["volume", "inspect"]:
+            code = 0 if args[3] in self.volumes else 1
+        elif args[1:3] == ["volume", "rm"]:
+            self.volumes.discard(args[-1])
+        elif args[1:3] == ["volume", "create"]:
+            self.volumes.add(args[-1])
+        elif args[1] == "run" and "df" in args:
+            out = (f"Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+                   f"/dev/vda1 200000000 0 {int(self.free_gb * 1e9 / 1024)} 1% /v\n")
+        elif args[1] == "run" and any("dst=/prep" in arg for arg in args):
+            self.downloads += 1
+        return subprocess.CompletedProcess(args, code, out if kwargs.get("text") else out.encode(), "")
+
+
+def dependency_box(world):
+    import sandbox as writer_sandbox
+    world.docker = getattr(world, "docker", None) or FakeDocker()
+    with mock.patch.object(writer_sandbox.subprocess, "run", world.docker):
+        box = writer_sandbox.Sandbox({"sandbox": {"image": "image", "cpus": 1, "memory": "1g", "pids": 64}},
+                                     CONFIG["dependencies"], world.dir / "workspace", world.dir / "state")
+    return box
+
+
+def volume_for(files: dict[str, str]) -> str:
+    import sandbox as writer_sandbox
+    return f"{writer_sandbox.PREFIX}-deps-{writer_sandbox.dependency_key(files, CONFIG['dependencies']['command'])}"
+
+
+def downloaded_before(world, files: dict[str, str], when: float, volume_kept: bool = True) -> str:
+    world.docker = getattr(world, "docker", None) or FakeDocker()
+    volume = volume_for(files)
+    marker = world.dir / "state" / f"{volume}.ready"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+    __import__("os").utime(marker, (when, when))
+    if volume_kept:
+        world.docker.volumes.add(volume)
+    return volume
+
+
+@steps.step("Docker's disk has {n} GB free")
+def disk_free(world, n):
+    world.docker = FakeDocker()
+    world.docker.free_gb = int(n)
+
+
+@steps.step("the dependencies of {n} other versions were downloaded before")
+def others_downloaded(world, n):
+    now = __import__("time").time()
+    world.before = [downloaded_before(world, {**DEPENDENCY_FILES, "lean-toolchain": f"leanprover/lean4:v4.3{k}.0\n"},
+                                      now - 3600 * (k + 1)) for k in range(int(n))]
+
+
+@steps.step("this version's dependencies were downloaded")
+def this_downloaded(world):
+    downloaded_before(world, DEPENDENCY_FILES, __import__("time").time() - 60)
+
+
+@steps.step("this version's dependencies were downloaded, but their Docker volume has since been removed")
+def this_downloaded_volume_gone(world):
+    downloaded_before(world, DEPENDENCY_FILES, __import__("time").time() - 60, volume_kept=False)
+
+
+def prepare(world, files: dict[str, str]):
+    import sandbox as writer_sandbox
+    box = dependency_box(world)
+    world.new_volume = volume_for(files)
+    with mock.patch.object(writer_sandbox.subprocess, "run", world.docker), \
+            mock.patch.object(box, "_dependency_files", return_value=files), \
+            mock.patch.object(box, "check_upstream"):
+        try:
+            box.prepare_dependencies(log=lambda text: None)
+            world.raised = None
+        except writer_sandbox.InfraError as error:
+            world.raised = error
+
+
+@steps.step("the writer prepares the dependencies of a new version")
+def prepares_new(world):
+    prepare(world, {**DEPENDENCY_FILES, "lean-toolchain": "leanprover/lean4:v4.40.0\n"})
+
+
+@steps.step("the writer prepares the dependencies of this version")
+def prepares_this(world):
+    prepare(world, DEPENDENCY_FILES)
+
+
+@steps.step('it stops, saying "{text}"')
+def stops_saying(world, text):
+    assert world.raised is not None and text in str(world.raised), world.raised
+
+
+@steps.step("nothing is downloaded")
+def nothing_downloaded(world):
+    assert world.docker.downloads == 0, world.docker.downloads
+
+
+@steps.step("it downloads them")
+def downloads_them(world):
+    assert world.raised is None and world.docker.downloads == 1, (world.raised, world.docker.downloads)
+
+
+@steps.step("only the new version and the one used last before it are kept")
+def kept_two(world):
+    kept = {world.new_volume, world.before[0]}
+    volumes = {volume for volume in world.docker.volumes if "-deps-" in volume}
+    assert volumes == kept, volumes
+    markers = {path.name.removesuffix(".ready") for path in (world.dir / "state").glob("*.ready")}
+    assert markers == kept, markers
 
 
 # ------------------------------------------------------------ working on one question with --loop

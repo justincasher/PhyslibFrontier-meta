@@ -1,6 +1,5 @@
 """Offline tests. Set WRITER_TEST_CODEX=1 for the real CLI against a loopback mock."""
 
-import io
 import json
 import os
 import subprocess
@@ -18,15 +17,18 @@ from unittest.mock import Mock, patch
 WRITER = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WRITER / "writer"))
 
-import local_review
-from agents import claude_code
-from agents import codex as codex_cli
-from agent import Context, make_tools
-from workspace import Workspace
+try:
+    import local_review
+    from agents import claude_code
+    from agents import codex as codex_cli
+    from agent import Context, make_tools
+    from workspace import Workspace
 
-# main's POSIX workspace lock is never called by the selection tests.
-with patch.dict(sys.modules, {"fcntl": Mock()} if os.name == "nt" else {}):
-    import main
+    # main's POSIX workspace lock is never called by the selection tests.
+    with patch.dict(sys.modules, {"fcntl": Mock()} if os.name == "nt" else {}):
+        import main
+except ImportError as error:   # the writer's packages aren't installed here
+    raise unittest.SkipTest(f"needs the writer's packages ({error})") from None
 
 
 class CodexTests(unittest.TestCase):
@@ -147,14 +149,13 @@ class CodexTests(unittest.TestCase):
         workspace.push.assert_not_called()
 
     def test_paper(self):
-        from pypdf import PdfWriter
-        pdf = PdfWriter()
-        pdf.add_blank_page(width=100, height=100)
-        data = io.BytesIO()
-        pdf.write(data)
-        tool = codex_cli._paper_tool(("paper", data.getvalue()))
-        self.assertIn("Page 1 of 1", tool.call({"page": 1}))
+        with patch.object(codex_cli, "pdf_text", return_value="First page\fSecond page\f") as read:
+            tool = codex_cli._paper_tool(("paper", b"%PDF-1.7"))
+        read.assert_called_once_with(b"%PDF-1.7")
+        self.assertEqual(tool.call({"page": 2}), "Page 2 of 2\nSecond page")
         self.assertIn("Choose", tool.call({"page": 0}))
+        with patch.object(codex_cli, "pdf_text", return_value=None):
+            self.assertIn("couldn't be turned into text", codex_cli._paper_tool(("paper", b"")).call({"page": 1}))
 
     def test_local_review(self):
         cfg = tomllib.loads((WRITER.parent / "Reviewer/reviewer.toml").read_text(encoding="utf-8"))

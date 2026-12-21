@@ -2,7 +2,9 @@
 # under gVisor, with no network (except to download dependencies), no
 # secrets and a read-only root file system.
 FROM ubuntu:24.04
-RUN apt-get update && apt-get install -y --no-install-recommends curl git ca-certificates python3 \
+# poppler-utils: the writer reads a paper's PDF with its pdftotext in a container of this image
+# (Writer/writer/agents/base.py), never on the volunteer's computer itself.
+RUN apt-get update && apt-get install -y --no-install-recommends curl git ca-certificates python3 poppler-utils \
  && rm -rf /var/lib/apt/lists/*
 # elan lives in the image. The toolchains it installs go in the /elan volume,
 # which only the dependency download can write to.

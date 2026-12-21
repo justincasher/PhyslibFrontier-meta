@@ -50,11 +50,13 @@ def refresh_physlib(cfg: dict, checkout: Path, log=print) -> None:
 
 
 def physlib_pages(cfg: dict, checkout: Path, log=print) -> dict[str, str]:
-    """Physlib's handbook pages, minus the excluded ones. Empty if there is no copy yet."""
+    """Physlib's handbook pages, minus the excluded ones. Empty if there is no copy yet. A link, or a page
+    that leads outside the copy, is left out: it could point at any file on this computer."""
     folder = checkout / cfg["handbook_path"]
     if not folder.is_dir():
         return {}
-    pages = {p.name: p.read_text() for p in sorted(folder.glob("*.md")) if p.name != "README.md"}
+    pages = {p.name: p.read_text() for p in sorted(folder.glob("*.md")) if p.name != "README.md"
+             and not p.is_symlink() and p.resolve().is_relative_to(checkout.resolve())}
     for name in cfg.get("physlib_exclude", []):
         if pages.pop(name, None) is None:
             log(f"Note: physlib_exclude names {name}, which isn't a page of Physlib's handbook.")

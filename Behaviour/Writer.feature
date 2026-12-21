@@ -158,6 +158,18 @@ Feature: What the writer does
       When the writer looks for a change to work on
       Then it picks nothing
 
+    Scenario: A change that keeps failing the CI checks is not uploaded
+      Given the CI checks will keep failing on the agent's change
+      When the agent keeps submitting it
+      Then the writer stops after 4 attempts
+      And the change is not uploaded
+
+    Scenario: A change that passes the CI checks but not the self-review is uploaded as it stands
+      Given the CI checks will pass, but the self-review will keep finding the same points
+      When the agent keeps submitting it
+      Then the writer stops after 4 attempts
+      And the change is uploaded for review
+
   Rule: Taking over someone else's change
 
     Scenario: Only once its latest patch set passed the security check
@@ -169,6 +181,46 @@ Feature: What the writer does
       Given another writer's change was sent back, after passing the security check
       When the writer looks for a change to work on
       Then it picks that change
+
+  Rule: Only code I uploaded, or that passed the security check, runs on my computer
+
+    Anyone may upload a patch set to any open change, so my change's latest patch set may not be mine.
+
+    Scenario: My change with my own latest patch set is revised before the security check ran
+      Given my change was sent back before the security check ran
+      When the writer looks for a change to work on
+      Then it picks that change
+
+    Scenario: My change with someone else's latest patch set waits for the security check
+      Given my change was sent back before the security check ran, its latest patch set uploaded by someone else
+      When the writer looks for a change to work on
+      Then it picks nothing
+
+    Scenario: Asked for by number, it is refused too
+      Given my change was sent back before the security check ran, its latest patch set uploaded by someone else
+      When I ask the writer to revise it with --change
+      Then it refuses, saying that patch set hasn't passed the security check
+
+    Scenario: Once that patch set passed the security check, it is revised
+      Given my change was sent back after passing the security check, its latest patch set uploaded by someone else
+      When the writer looks for a change to work on
+      Then it picks that change
+
+  Rule: The agent reads feedback only from the reviewers, the change's owner and me
+
+    Anyone may comment on a change, and the agent would take what they wrote as directions.
+
+    Scenario: A stranger's messages and comments are left out
+      Given my change was sent back, with feedback from the reviewer, from me and from a stranger
+      When the writer gathers the feedback for the agent
+      Then the agent reads the reviewer's feedback and mine
+      And not the stranger's
+
+    Scenario: On someone else's change, its owner's feedback is read too
+      Given someone else's change was sent back, with feedback from the reviewer, from its owner and from a stranger
+      When the writer gathers the feedback for the agent
+      Then the agent reads the reviewer's feedback and its owner's
+      And not the stranger's
 
   Rule: Working on one question with --loop
 
@@ -243,6 +295,51 @@ Feature: What the writer does
     Scenario: The scratchpad doesn't count toward the size
       Given a change that adds 3 lines of Lean and 5 lines to its scratchpad
       Then its size is 3 lines added
+
+  Rule: A problem on this computer stops the round, instead of going to the agent
+
+    Docker failing, its disk filling up, or the dependency download failing is nothing the agent's change
+    can fix. The writer stops the round (releasing a claim it made for it) and says what is wrong.
+
+    Scenario: Docker failing under a command is not the agent's to fix
+      Given Docker will fail to start the sandbox
+      When the agent runs a command
+      Then the agent is told to stop, as the problem isn't in its change
+      And the round stops with that problem, whatever the agent submits
+
+    Scenario: Without --loop, the writer says what is wrong and stops
+      Given a round will stop because Docker's disk is full
+      When I run the writer's work command
+      Then it says Docker's disk is full, and stops
+
+    Scenario: With --loop, the writer waits half an hour before the next round
+      Given a round will stop because Docker's disk is full
+      When I run the writer's work command with --loop
+      Then it says Docker's disk is full, and waits 30 minutes before the next round
+
+  Rule: Downloaded dependencies take only the disk they need
+
+    Scenario: A download that wouldn't fit on Docker's disk isn't started
+      Given Docker's disk has 9 GB free
+      When the writer prepares the dependencies of a new version
+      Then it stops, saying "Docker's disk has 9 GB free; the download needs about 15 GB."
+      And nothing is downloaded
+
+    Scenario: Only the 2 versions used last are kept
+      Given the dependencies of 3 other versions were downloaded before
+      When the writer prepares the dependencies of a new version
+      Then it downloads them
+      And only the new version and the one used last before it are kept
+
+    Scenario: Dependencies whose Docker volume is gone are downloaded again
+      Given this version's dependencies were downloaded, but their Docker volume has since been removed
+      When the writer prepares the dependencies of this version
+      Then it downloads them
+
+    Scenario: Dependencies already downloaded are used as they are
+      Given this version's dependencies were downloaded
+      When the writer prepares the dependencies of this version
+      Then nothing is downloaded
 
   Rule: Check runs the reviewer's static security checks first
 

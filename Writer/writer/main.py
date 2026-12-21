@@ -9,6 +9,8 @@
     ./Writer/write work --task revise      improve a change the reviewers didn't accept, using their feedback
     ./Writer/write work --change N         revise change N
     ./Writer/write doctor                  check that everything the writer needs is in place
+    ./Writer/write prune                   free Docker's disk of older downloaded dependencies (the writer
+                                           keeps the 2 used last by itself)
     ./Writer/write list                    list the tasks
     ./Writer/write questions               list the questions, open ones first (from the Core server)
     ./Writer/write directions              list the directions
@@ -91,7 +93,7 @@ import handbook
 import local_review
 from agent import Context, make_tools, system_prompt
 from agents.base import AgentError, UsageLimit
-from sandbox import DependencyError, Sandbox, check_docker
+from sandbox import DependencyError, InfraError, Sandbox, check_docker
 from workspace import Workspace, allowed
 
 WRITER = Path(__file__).resolve().parent.parent
@@ -189,6 +191,22 @@ OTHERS_IDLE_DAYS = 3     # someone else's change is revised only after this long
 reviewer_cfg_cache: dict = {}
 
 
+class Redirected(urllib.error.URLError):
+    """The Core server answered with a redirect, which the writer doesn't follow."""
+
+
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Every request to the Core carries your password, and urllib would send it on to wherever a
+    redirect points. So a redirect is an error instead."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise Redirected(f"the Core server redirected {req.full_url} to {newurl}, which the writer doesn't follow, "
+                         "so your password isn't sent there. Check [core] url in Writer/writer.toml.")
+
+
+GERRIT = urllib.request.build_opener(_RefuseRedirects)
+
+
 def gerrit_request(cfg: dict, env: dict, path: str, body: object = None):
     """GET (or with a body, POST) the Core's REST API as you."""
     password = (SECRETS / "gerrit-http-password").read_text().strip()
@@ -198,7 +216,7 @@ def gerrit_request(cfg: dict, env: dict, path: str, body: object = None):
     data = None if body is None else json.dumps(body).encode()
     if data is not None:
         headers["Content-Type"] = "application/json; charset=UTF-8"
-    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=60) as response:
+    with GERRIT.open(urllib.request.Request(url, data=data, headers=headers), timeout=60) as response:
         text = response.read().decode().removeprefix(")]}'")
     return json.loads(text) if text.strip() else None
 
@@ -399,12 +417,14 @@ def first_revisable(candidates: list[dict], tasks: dict, me: int, number: int | 
             continue
         if change.get("current_revision") in skipped and number is None:
             continue   # someone else's change this writer gave up on: left to its owner
-        # Someone else's change is taken over only once its latest patch set passed the security check:
-        # the writer builds and runs the change it revises, on this computer.
-        if (change.get("owner") or {}).get("_account_id") != me and not passed_security(change):
+        # The writer builds and runs the change it revises, on this computer: so only a patch set you
+        # uploaded, or one that passed the security check (someone else's change is taken over only then).
+        if not safe_to_run(change, me):
             if number is not None:
-                raise SystemExit(f"Change {number} is someone else's, and its latest patch set hasn't passed the "
-                                 "security check, so a writer doesn't take it over.")
+                whose = "someone else's" if (change.get("owner") or {}).get("_account_id") != me else \
+                    "yours, but its latest patch set was uploaded by someone else"
+                raise SystemExit(f"Change {number} is {whose}, and that patch set hasn't passed the security "
+                                 "check, so the writer won't run it on this computer.")
             continue
         # A change for a question, direction or paper is only ever revised by the writer holding it,
         # and a claimed one only while its claim stands (the reviewer abandons it once the claim lapses).
@@ -463,6 +483,14 @@ def passed_security(change: dict) -> bool:
     return bool(latest) and latest["votes"].get("Security-Check", 0) > 0
 
 
+def safe_to_run(change: dict, me: int) -> bool:
+    """Whether the writer may build and run the change's latest patch set on this computer: you uploaded it,
+    or it passed the security check. Anyone may upload a patch set to any open change, so a change being
+    yours doesn't make its latest patch set yours."""
+    revision = change["revisions"][change["current_revision"]]
+    return (revision.get("uploader") or {}).get("_account_id") == me or passed_security(change)
+
+
 LAPSED_DAYS = 14   # how far back a writer looks for its own changes lost to a deadline
 # Patch sets of other people's changes this writer gave up on: it can't abandon them, so it leaves them to
 # their owner (or the reviewer's clean-up of idle changes) rather than try them again.
@@ -510,13 +538,14 @@ def return_to_lapsed(cfg: dict, env: dict) -> dict | None:
     query = urllib.parse.quote(f"project:{core['project']} branch:{core['branch']} status:abandoned owner:self "
                                f"-age:{LAPSED_DAYS}d")
     try:
+        me = my_account(cfg, env)
         lapsed = [c for c in gerrit_get(cfg, env, f"changes/?n=25&{CHANGE_OPTIONS}&q={query}") or []
-                  if changelog.can_return(c, reviewer_cfg)]
+                  if changelog.can_return(c, reviewer_cfg) and safe_to_run(c, me)]
     except (OSError, ValueError):
         return None
     if not lapsed:
         return None
-    now_open, me = open_changes(cfg, env), my_account(cfg, env)
+    now_open = open_changes(cfg, env)
     mine = [c for c in now_open if changelog.is_claim(c) and changelog.item_of(c)
             and (c.get("owner") or {}).get("_account_id") == me]
     if len(mine) >= int(changelog.settings(reviewer_cfg)["per_writer"]):
@@ -574,8 +603,19 @@ def up_to_date_note(branch: str, conflicts: list[str], resolved: bool) -> str:
                    "instead of submit, saying why.")
 
 
-def review_feedback(cfg: dict, env: dict, change: dict, files: list[str]) -> str:
-    """What the reviewers said about the change's latest patch set, for the agent."""
+def heeded(author: dict | None, change: dict, me: int, reviewer_cfg: dict) -> bool:
+    """Whether what `author` wrote on the change reaches the agent: only the change's owner, you, and the
+    reviewer servers' accounts ([gerrit] reviewer_accounts in Reviewer/reviewer.toml). Anyone can comment
+    on a change, and the agent would read what they wrote as directions."""
+    author = author or {}
+    owner = (change.get("owner") or {}).get("_account_id")
+    accounts = reviewer_cfg.get("gerrit", {}).get("reviewer_accounts", [])
+    return (author.get("_account_id") is not None and author["_account_id"] in (me, owner)) \
+        or (author.get("username") is not None and author["username"] in accounts)
+
+
+def review_feedback(cfg: dict, env: dict, change: dict, files: list[str], me: int, reviewer_cfg: dict) -> str:
+    """What the reviewers (and the change's owner, or you) said about its latest patch set, for the agent."""
     revision = change["revisions"][change["current_revision"]]
     patch_set = revision["_number"]
     parts = [f"Change {change['_number']}, patch set {patch_set}: {change['subject']}",
@@ -584,13 +624,15 @@ def review_feedback(cfg: dict, env: dict, change: dict, files: list[str]) -> str
     # The reviewer's verdicts and people's comments: not Gerrit's or the log's own notes.
     messages = [m for m in change.get("messages", []) if m.get("_revision_number") == patch_set
                 and (m.get("tag") in (changelog.REVIEWER, changelog.CONFLICT)
-                     or not str(m.get("tag", "")).startswith("autogenerated:"))]
+                     or not str(m.get("tag", "")).startswith("autogenerated:"))
+                and heeded(m.get("author"), change, me, reviewer_cfg)]
     for message in messages:
         author = (message.get("author") or {}).get("username", "someone")
         parts += ["", f"Review by {author}:", message.get("message", "").strip()]
     comments = gerrit_get(cfg, env, f"changes/{change['id']}/comments")
     lines = [f"  {path} line {c.get('line', 0)}: {c.get('message', '').strip()}"
-             for path, items in sorted(comments.items()) for c in items if c.get("patch_set") == patch_set]
+             for path, items in sorted(comments.items()) for c in items
+             if c.get("patch_set") == patch_set and heeded(c.get("author"), change, me, reviewer_cfg)]
     if lines:
         parts += ["", "Comments on particular lines:", *lines]
     return "\n".join(parts)[:40000]
@@ -842,6 +884,8 @@ def main() -> int:
         return 0
     if args.task == "doctor":
         return doctor(cfg, args.agent)
+    if args.task == "prune":
+        return prune(cfg, reviewer_cfg)
     if args.task == "work":
         return work(args, cfg, reviewer_cfg, tasks, project_url)
     if args.loop or args.work_task or args.change:
@@ -931,7 +975,7 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
         me = my_account(cfg, env)
         own = (revision.get("owner") or {}).get("_account_id") == me
         changed_before, deleted_before = workspace.changes(base)
-        feedback = review_feedback(cfg, env, revision, changed_before + deleted_before)
+        feedback = review_feedback(cfg, env, revision, changed_before + deleted_before, me, reviewer_cfg)
         if old_base != main_rev:
             feedback += up_to_date_note(core["branch"], conflicts, resolved)
     else:
@@ -1258,6 +1302,8 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
         log(f"Starting the agent on task `{task_id}`.\n" if attempt == 1 else
             f"\nAttempt {attempt}: the agent carries on with the same change, fixing what the checks found.\n")
         submission = agents.backend(agent).run(cfg, system, args.note, ctx, make_tools(ctx), document)
+        if ctx.infra_error:   # Docker or the disk failed under a tool: the round stops, whatever the agent did
+            raise ctx.infra_error
         if submission is None:
             log("\nThe agent stopped without submitting a change. Nothing was uploaded.")
             if revision and not args.no_upload and \
@@ -1311,11 +1357,23 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
                 f"`{core['branch']}`, so the writer gives up on the change.")
             return abandon(f"it couldn't resolve its conflicts with the latest `{core['branch']}` "
                            f"({', '.join(workspace.marked(conflicts))})", 1)
+        if stalled >= stall_limit and what == "CI":
+            # Not uploaded: the reviewers' CI would only send it back, using up one of its revisions. It is
+            # left here; a revision is tried again once, as when the agent stops without submitting.
+            log(f"\n{stall_limit} attempts in a row haven't brought the change closer to passing the CI checks, so "
+                f"the writer stops working on it, and doesn't upload it: the reviewers would only send it back. "
+                f"It is left in {workspace.root}.")
+            if revision and not args.no_upload and \
+                    stopped_again(revision["current_revision"]) >= STOPS_BEFORE_GIVING_UP:
+                return abandon(f"the agent couldn't get it through the CI checks, {STOPS_BEFORE_GIVING_UP} times", 1)
+            return 1
         if stalled >= stall_limit:
-            # Upload what there is, so the work isn't lost: the reviewers review it, a writer can revise it
-            # (it counts toward the change's revisions), and a person can pick it up.
-            log(f"\n{stall_limit} attempts in a row haven't brought the change closer to passing, so the writer "
-                f"stops working on it and uploads it as it stands, so the work isn't lost. Still to do: {still}.")
+            # It passes CI, and only the self-review still finds things. Upload what there is, so the work
+            # isn't lost: the reviewers review it (and may find it passes), a writer can revise it (it
+            # counts toward the change's revisions), and a person can pick it up.
+            log(f"\n{stall_limit} attempts in a row haven't brought the change closer to passing the review, so the "
+                f"writer stops working on it and uploads it as it stands, so the work isn't lost. Still to do: "
+                f"{still}.")
             break
         log(f"\nThe change doesn't pass {what} yet, so the agent carries on with what it found.")
         current_prompt = task_prompt + "\n\n" + CARRY_ON
@@ -1429,6 +1487,9 @@ def see_through(args, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: s
             return "unfinished"
 
 
+INFRA_WAIT = 1800.0   # seconds `work --loop` waits after a problem on this computer (InfraError)
+
+
 class StopLoop(Exception):
     """`work --loop` on one question, direction or paper is done: exit with `code`."""
 
@@ -1489,8 +1550,16 @@ def work(args, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: str) -> 
             try:
                 code = (focused_round(args, item, cfg, reviewer_cfg, tasks, project_url) if item else
                         run_round(args, task_id, True, cfg, reviewer_cfg, tasks, project_url))
+                if not args.loop and code == 0 and UPLOADED.get("number") and not args.no_upload:
+                    return look_after(args, cfg, reviewer_cfg, tasks, project_url, UPLOADED["number"])
             except StopLoop as stop:
                 return stop.code
+            except InfraError as error:
+                # A claim this round made is already released (run_round); a change in review stays as it is.
+                log(f"\nThe writer stopped, because of a problem on this computer, not in the change:\n{error}")
+                if not args.loop:
+                    return 1
+                code, wait = None, INFRA_WAIT
             except UsageLimit as limit:
                 if not args.loop:
                     log(f"\nYour Claude usage limit is reached ({limit}). Try again later.")
@@ -1505,8 +1574,6 @@ def work(args, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: str) -> 
                 code, wait = 1, 600.0
                 log(f"\n{error}")
             if not args.loop:
-                if code == 0 and UPLOADED.get("number") and not args.no_upload:
-                    return look_after(args, cfg, reviewer_cfg, tasks, project_url, UPLOADED["number"])
                 return code
             if code is not None:
                 wait = 60.0 if code == 0 else 300.0
@@ -1516,6 +1583,25 @@ def work(args, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: str) -> 
     except KeyboardInterrupt:
         log("\nStopped.")
         return 0
+
+
+def prune(cfg: dict, reviewer_cfg: dict) -> int:
+    """Remove every downloaded set of dependencies but the one used last, from Docker's disk."""
+    check_docker()
+    DATA.mkdir(exist_ok=True)
+    lock = (DATA / "lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit("The writer is running: stop it first, then prune.") from None
+    try:
+        removed = Sandbox(cfg, reviewer_cfg["dependencies"], Workspace(DATA).root, DATA / "state").prune(1)
+    finally:
+        lock.close()
+    log(f"Removed {len(removed)} older set{'' if len(removed) == 1 else 's'} of downloaded dependencies"
+        + (f": {', '.join(removed)}." if removed else ".")
+        + "\n`docker system prune` frees what else Docker keeps that nothing uses.")
+    return 0
 
 
 def doctor(cfg: dict, asked_agent: str | None) -> int:
@@ -1548,8 +1634,7 @@ def doctor(cfg: dict, asked_agent: str | None) -> int:
         token = b64.b64encode(f"{env['GERRIT_USER']}:{password.read_text().strip()}".encode()).decode()
         url = cfg["core"]["url"].rstrip("/") + "/a/accounts/self"
         try:
-            urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": f"Basic {token}"}),
-                                   timeout=30)
+            GERRIT.open(urllib.request.Request(url, headers={"Authorization": f"Basic {token}"}), timeout=30)
             report(True, f"signed in to {cfg['core']['url']} as {env['GERRIT_USER']}")
         except urllib.error.HTTPError as error:
             report(False, f"Gerrit refused {env['GERRIT_USER']} (HTTP {error.code})",

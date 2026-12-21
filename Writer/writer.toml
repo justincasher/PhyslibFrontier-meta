@@ -57,8 +57,10 @@ parallel = 20                   # model calls at once in a full review (the revi
 backend = "auto"
 # When the final checks don't pass, the agent carries on with what they found,
 # as many times as it takes. After this many attempts in a row that don't
-# bring the change closer to passing, it stops and uploads the change as it
-# stands, so the work isn't lost; the reviewers judge it as usual.
+# bring the change closer to passing, it stops. If the change passes the CI
+# checks, and only the review still finds things, it is uploaded as it stands,
+# so the work isn't lost, and the reviewers judge it as usual. If it doesn't
+# pass the CI checks, it isn't uploaded: the reviewers would only send it back.
 stall_limit = 3
 
 # With Claude Code, which runs its own loop: the writer's tools are its only

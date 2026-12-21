@@ -17,14 +17,15 @@ A backend module defines:
 from __future__ import annotations
 
 import html
+import http.client
 import ipaddress
 import json
+import os
 import re
-import shutil
 import socket
 import subprocess
-import tempfile
 import threading
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -115,26 +116,60 @@ FETCH_LIMIT = 3_000_000
 FETCH_TEXT_LIMIT = 60_000
 
 
-def _public_host(host: str) -> bool:
-    """Whether every address the host has is on the public internet (not this computer or a local network)."""
+def _is_public(address: str) -> bool:
+    """Whether an IP address is on the public internet (not this computer or a local network)."""
+    ip = ipaddress.ip_address(address.split("%")[0])
+    return ip.is_global and not ip.is_multicast
+
+
+def _public_address(host: str) -> str:
+    """One of the host's addresses, once every address it has is checked to be public. The connection is
+    made to that address, so a name that resolves differently the next time (DNS rebinding) can't lead
+    it to this computer or the local network."""
     try:
-        addresses = {info[4][0] for info in socket.getaddrinfo(host, None)}
+        addresses = [info[4][0] for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)]
     except OSError:
-        return False
-    for address in addresses:
-        ip = ipaddress.ip_address(address.split("%")[0])
-        if not ip.is_global or ip.is_multicast:
-            return False
-    return bool(addresses)
+        addresses = []
+    if not addresses or not all(_is_public(address) for address in addresses):
+        raise ValueError(f"{host} isn't a public address on the internet, so it can't be read.")
+    return addresses[0]
 
 
 def _check_url(url: str) -> str:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ValueError("Only http and https addresses can be read.")
-    if not _public_host(parts.hostname):
-        raise ValueError(f"{parts.hostname} isn't a public address on the internet, so it can't be read.")
+    _public_address(parts.hostname)
     return url
+
+
+def _connect_checked(address: tuple[str, int], *args):
+    """socket.create_connection, to the checked address of the host."""
+    return socket.create_connection((_public_address(address[0]), address[1]), *args)
+
+
+class _CheckedHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _connect_checked
+
+
+class _CheckedHTTPSConnection(http.client.HTTPSConnection):
+    """Connects to the checked address; TLS still names the host, so its certificate is checked against it."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _connect_checked
+
+
+class _CheckedHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_CheckedHTTPConnection, req)
+
+
+class _CheckedHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_CheckedHTTPSConnection, req, context=self._context)
 
 
 class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
@@ -169,9 +204,11 @@ def fetch_text(url: str) -> str:
     """A web page's text (or a PDF's), for an agent whose backend has no web tool of its own.
 
     Only public addresses: this computer, its local network and other private addresses are
-    refused, also when a page redirects there.
+    refused, also when a page redirects there, or its name resolves there by the time it is read.
+    Never through a proxy (from the environment), which would make the connection instead.
     """
-    opener = urllib.request.build_opener(_CheckedRedirects)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _CheckedHTTPHandler, _CheckedHTTPSHandler,
+                                         _CheckedRedirects)
     request = urllib.request.Request(_check_url(url), headers={"User-Agent": "PhyslibFrontier-Writer"})
     with opener.open(request, timeout=60) as response:
         kind = response.headers.get_content_type()
@@ -201,15 +238,25 @@ def fetch_tool() -> ToolSpec:
         lambda arguments: fetch_text(str(arguments.get("url", ""))))
 
 
+WRITER_SETTINGS = Path(__file__).resolve().parents[2] / "writer.toml"
+
+
 def pdf_text(data: bytes) -> str | None:
-    """A PDF's text, with pdftotext (from poppler) if it is installed; otherwise None."""
-    tool = shutil.which("pdftotext")
-    if not tool:
+    """A PDF's text, its pages separated by form feeds (\\f), or None if it can't be had.
+
+    A PDF from the internet is never read on this computer itself: a PDF reader is a large program, and
+    the file may be made to attack it. pdftotext (poppler) reads it in a throwaway container of the
+    sandbox image, with no network, nothing it can write, no mounts and the PDF on its input. None when
+    Docker isn't running, or the sandbox image is older than pdftotext in it (./Writer/setup --refresh)."""
+    with WRITER_SETTINGS.open("rb") as handle:
+        image = tomllib.load(handle)["sandbox"]["image"]
+    command = ["docker", "run", "--rm", "-i", "--pull", "never", "--network", "none", "--read-only",
+               "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--user", f"{os.getuid()}:{os.getgid()}",
+               "--memory", "2g", "--pids-limit", "64", image, "timeout", "120", "pdftotext", "-layout", "-", "-"]
+    try:
+        result = subprocess.run(command, input=data, capture_output=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired):
         return None
-    with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder) / "paper.pdf"
-        path.write_bytes(data)
-        result = subprocess.run([tool, "-layout", str(path), "-"], capture_output=True, timeout=120)
     return result.stdout.decode("utf-8", "replace") if result.returncode == 0 else None
 
 
