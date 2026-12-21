@@ -250,6 +250,17 @@ def evidence_question(task: dict | None, changed: list[str]) -> tuple[str | None
     return (questions[0] if questions else None), None
 
 
+def ci_failure(failed_steps: list) -> str:
+    """"(`build`, `20-style`)." and the end of each failed step's output, for a message."""
+    message = f"({', '.join(f'`{step.name}`' for step in failed_steps)})."
+    for step in failed_steps:
+        why = "timed out" if step.timed_out else "failed"
+        # The output is the change's own text: it mustn't be able to close the code block.
+        tail = step.log_tail.replace("```", "'''")
+        message += f"\n\n`{step.name}` {why}. The end of its output:\n\n```\n{tail}\n```"
+    return message
+
+
 def log(message: str) -> None:
     print(f"[reviewer] {message}", flush=True)
 
@@ -341,38 +352,46 @@ class Reviewer:
                 log(f"Couldn't reach Gerrit: {error}")
             time.sleep(gerrit_cfg["poll_seconds"])
 
-    def refresh_main_build(self) -> None:
+    def refresh_main_build(self, download: bool = False) -> None:
         """Build the target branch when it has moved on, and keep its build output, so changes' builds start
         from it and recompile only what they change (and what imports it) instead of every module. Run
-        only while there is nothing to review, and only with a dependency set already downloaded for a
-        change it reviewed (a new one is checked against GitHub then). A change's build output is never
-        kept: only merged code's."""
+        while there is nothing to review, and before submitting a change made on an older `main`
+        (_builds_on_main), which also needs to know whether `main` itself builds. Only with a dependency
+        set already downloaded for a change it reviewed (a new one is checked against GitHub then),
+        unless `download`: `main`'s were checked when the change that set them was reviewed. A change's
+        build output is never kept: only merged code's."""
         kept = self.state.data.get("main_build") or {}
+        branch = self.cfg["gerrit"]["branch"]
         try:
             main_rev = self.repo.fetch_branch()
         except (subprocess.CalledProcessError, OSError) as error:
-            log(f"Couldn't fetch `{self.cfg['gerrit']['branch']}` to build it: {error}")
+            log(f"Couldn't fetch `{branch}` to build it: {error}")
             return
         if kept.get("commit") == main_rev or self.state.data.get("main_build_failed") == main_rev:
             return
         try:
             files = dependency_files(self.repo, main_rev, self.cfg["dependencies"])
-        except DependencyError:
+        except DependencyError as error:
+            self._main_broken(main_rev, f"its dependency files aren't allowed ({error})")
             return
         key = dependency_key(files, self.cfg["dependencies"]["command"])
         if key not in self.state.data["dependencies"]:
-            return   # downloaded once a change with these dependencies is reviewed
-        log(f"Building `{self.cfg['gerrit']['branch']}` at {main_rev[:12]}, for changes' builds to start from.")
+            if not download or time.time() < self.state.data.get("main_download_failed", {}).get(main_rev, 0):
+                return   # downloaded once a change with these dependencies is reviewed
+        log(f"Building `{branch}` at {main_rev[:12]}, for changes' builds to start from.")
         try:
             deps_volume, failed = self.sandbox.dependencies(key, files, self.state.data["dependencies"],
                                                             LOGS / "main-build" / "dependencies.log")
             if failed:
+                # Tried again in an hour (a network problem, usually), not on every poll.
+                self.state.data["main_download_failed"] = {main_rev: time.time() + 3600}
+                self.state.save()
                 return
+            self._remember_dependencies(key)
             try:
                 self.repo.export(main_rev, CHECKOUT)
-            except tarfile.FilterError:
-                self.state.data["main_build_failed"] = main_rev
-                self.state.save()
+            except tarfile.FilterError as error:
+                self._main_broken(main_rev, f"it has a file the reviewer won't unpack ({error})")
                 return
             started = time.time()
             # From the last kept output, if it is for the same dependencies: it's merged code's too.
@@ -382,14 +401,20 @@ class Reviewer:
             return
         if built:
             self.state.data["main_build"] = {"commit": main_rev, "key": key}
-            log(f"Built `{self.cfg['gerrit']['branch']}` in {round((time.time() - started) / 60, 1)} min; changes' "
-                "builds start from it.")
+            log(f"Built `{branch}` in {round((time.time() - started) / 60, 1)} min; changes' builds start from it.")
+            self.state.save()
         else:
             # Changes keep starting from the last output kept, if any: Lake rebuilds whatever differs.
-            self.state.data["main_build_failed"] = main_rev
-            log(f"Building `{self.cfg['gerrit']['branch']}` at {main_rev[:12]} failed (see {LOGS / 'main-build'}); "
-                "it is tried again when it next moves on.")
+            self._main_broken(main_rev, f"its build failed (see {LOGS / 'main-build'})")
+
+    def _main_broken(self, main_rev: str, why: str) -> None:
+        """`main` itself doesn't build at main_rev: remember it, and warn. Until it moves on, no change made
+        on an older `main` is submitted (_builds_on_main); one made on this `main`, which may fix it, is."""
+        branch = self.cfg["gerrit"]["branch"]
+        self.state.data["main_build_failed"] = main_rev
         self.state.save()
+        log(f"WARNING: `{branch}` doesn't build at {main_rev[:12]}: {why}. Until it moves on, the reviewer submits "
+            f"only changes made on it, which may fix it; changes made on an older `{branch}` wait.")
 
     def abandon_stale(self) -> None:
         """Once a day: abandon changes left open with no activity for abandon_after_days.
@@ -789,13 +814,7 @@ class Reviewer:
                                 main_build=(self.state.data.get("main_build") or {}).get("key") == key)
         failed_steps = [step for step in steps if not step.passed]
         if failed_steps:
-            names = ", ".join(f"`{step.name}`" for step in failed_steps)
-            message = f"CI: failed ({names})."
-            for step in failed_steps:
-                why = "timed out" if step.timed_out else "failed"
-                # The output is the change's own text: it mustn't be able to close the code block.
-                tail = step.log_tail.replace("```", "'''")
-                message += f"\n\n`{step.name}` {why}. The end of its output:\n\n```\n{tail}\n```"
+            message = f"CI: failed {ci_failure(failed_steps)}"
             labels["Verified"] = votes["verified_fail"]
             self._finish(change, rev, labels, "\n\n".join([*parts, message]), {})
             return
@@ -840,6 +859,13 @@ class Reviewer:
             self._flag_conflict(change)
             return
         try:
+            if not self._builds_on_main(change):
+                return
+        except INFRA_ERRORS as error:
+            log(f"Couldn't check change {change['_number']} on the latest `{self.cfg['gerrit']['branch']}`: {error}. "
+                "Tried again on the next poll.")
+            return
+        try:
             if self.gerrit.submit_if_ready(change):
                 log(f"Submitted change {change['_number']}.")
         except GerritError as error:
@@ -850,9 +876,86 @@ class Reviewer:
                 failed[:] = [*failed[-200:], change.get("current_revision")]
                 self.state.save()
 
-    def _flag_conflict(self, change: dict) -> None:
+    def _builds_on_main(self, change: dict) -> bool:
+        """Whether the change, merged into `main` as it is now, still builds and passes the CI scripts.
+
+        Gerrit merges a change made on an older `main` if their texts don't conflict, but two changes
+        that each pass alone can still break the build together. So before submitting such a change,
+        the reviewer builds it merged into the latest `main` and runs the CI scripts on it (no AI: the
+        code review was of the change itself), once per patch set and `main`. If that fails, it says so
+        as for a conflict (_flag_conflict), and the writer brings the change up to date. First it makes
+        sure `main` itself builds: while it doesn't, only changes made on it, which may fix it, merge."""
+        rev, number = change["current_revision"], change["_number"]
+        self.repo.fetch(change["revisions"][rev]["ref"], number)
+        tip = self.repo.tip()
+        if self.repo.base(rev) == tip:
+            return True   # reviewed as it would merge
+        tested = self.state.data.setdefault("merge_tested", {})
+        if (tested.get(rev) or {}).get("tip") == tip:
+            return tested[rev]["passed"]
+        self.refresh_main_build(download=True)
+        if self.state.data.get("main_build_failed") == tip:
+            held = self.state.data.setdefault("held_for_main", {})
+            if held.get(rev) != tip:
+                held[rev] = tip
+                self.state.save()
+                branch = self.cfg["gerrit"]["branch"]
+                self.note(change, rev, changelog.HELD,
+                          f"Passed review, but not submitted yet: `{branch}` itself doesn't build at {tip[:12]}, and "
+                          f"this change was made on an older `{branch}`. It is submitted once `{branch}` builds again "
+                          "(and it still builds with it).")
+            return False
+        if (self.state.data.get("main_build") or {}).get("commit") != tip:
+            return False   # whether `main` builds isn't known yet: asked again on the next poll
+        passed, message = self._merge_test(change, rev, tip)
+        tested[rev] = {"tip": tip, "passed": passed}
+        for old in list(tested)[:-200]:
+            del tested[old]
+        self.state.save()
+        if not passed:
+            self._flag_conflict(change, message)
+        return passed
+
+    def _merge_test(self, change: dict, rev: str, tip: str) -> tuple[bool, str]:
+        """Build the change merged into `tip` and run the CI scripts on it, as a review does (in the same
+        sandbox, with no AI). Returns whether it passed and, if not, what failed, for the change."""
+        number, patch_set = change["_number"], changelog.current_patch_set(change)
+        commit_message = self.repo.git("log", "-1", "--format=%B", rev).decode(errors="replace")
+        task_ids = TASK_LINE.findall(commit_message)
+        merged = self.repo.merged(rev, commit_message)
+        if merged is None:
+            return False, "it conflicts with it."
+        log(f"Checking change {number} merged into `{self.cfg['gerrit']['branch']}` at {tip[:12]} before submitting it.")
+        log_dir = LOGS / f"{number}-{patch_set}-on-{tip[:12]}"
+        try:
+            files = dependency_files(self.repo, merged, self.cfg["dependencies"])
+            key = dependency_key(files, self.cfg["dependencies"]["command"])
+            if key not in self.state.data["dependencies"]:
+                check_revisions_upstream(files["lake-manifest.json"])
+        except DependencyError as error:
+            return False, f"its dependencies aren't allowed: {error}"
+        except RuntimeError as error:   # GitHub didn't answer
+            raise InfraError(str(error)) from None
+        deps_volume, failed = self.sandbox.dependencies(key, files, self.state.data["dependencies"],
+                                                        log_dir / "dependencies.log")
+        if failed:
+            raise InfraError("downloading the dependencies failed")
+        self._remember_dependencies(key)
+        try:
+            self.repo.export(merged, CHECKOUT)
+            self.repo.write_ci_input(merged, task_ids[-1] if task_ids else None)
+        except tarfile.FilterError as error:
+            return False, f"the merged code has a file the reviewer won't unpack: {error}"
+        steps = self.sandbox.ci(deps_volume, log_dir, main_build=(self.state.data.get("main_build") or {}).get("key") == key)
+        failed_steps = [step for step in steps if not step.passed]
+        if failed_steps:
+            return False, f"with those changes it no longer passes CI. {ci_failure(failed_steps)}"
+        return True, ""
+
+    def _flag_conflict(self, change: dict, failure: str | None = None) -> None:
         """A change that passed review but can't merge, because `main` has moved on: say so on it, once per
-        patch set (changelog.CONFLICT), so its writer brings it up to date as a new patch set."""
+        patch set (changelog.CONFLICT), so its writer brings it up to date as a new patch set. `failure`
+        says why, when its text merges but the result doesn't pass CI (_builds_on_main)."""
         try:
             info = self.gerrit.get(f"changes/{self.gerrit.change_id(change)}"
                                    "?o=CURRENT_REVISION&o=CURRENT_COMMIT&o=MESSAGES&o=DETAILED_ACCOUNTS")
@@ -864,16 +967,18 @@ class Reviewer:
                         for v in changelog.verdicts(info)):
             return   # already said, or not a change that passed review
         rev = info["current_revision"]
-        try:
-            self.repo.fetch(info["revisions"][rev]["ref"], info["_number"])
-            files = self.repo.conflicts(rev)
-        except (subprocess.CalledProcessError, OSError):
-            files = []
+        files = []
+        if failure is None:
+            try:
+                self.repo.fetch(info["revisions"][rev]["ref"], info["_number"])
+                files = self.repo.conflicts(rev)
+            except (subprocess.CalledProcessError, OSError):
+                files = []
         rules = changelog.settings(self.cfg)
         limit, made = int(rules["updates"]), changelog.updates_made(info)
         where = f" in {', '.join(f'`{f}`' for f in files)}" if files else ""
-        message = (f"Passed review, but it can't merge: `{self.cfg['gerrit']['branch']}` has changed since, and it now "
-                   f"conflicts with it{where}. ")
+        message = (f"Passed review, but it can't merge: `{self.cfg['gerrit']['branch']}` has changed since, and "
+                   + (f"merged into it, {failure}\n\n" if failure else f"it now conflicts with it{where}. "))
         if made >= limit:
             message += (f"It has had all {limit} updates a change gets after passing review, so it will be abandoned"
                         + (f" and {changelog.describe(changelog.item_of(info))} is free again." if changelog.item_of(info)

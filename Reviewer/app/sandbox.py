@@ -178,6 +178,21 @@ class Repo:
             raise subprocess.CalledProcessError(result.returncode, "git merge-tree")
         return [line for line in result.stdout.splitlines()[1:] if line.strip()]
 
+    def merged(self, rev: str, message: str) -> str | None:
+        """A merge commit of `rev` into the target branch as last fetched, as Gerrit makes one when it
+        submits a change made on an older branch, or None if they conflict. It stays in this clone, for
+        building the two together before submitting (main.py's _builds_on_main)."""
+        result = subprocess.run(["git", "-C", str(REPO), "merge-tree", "--write-tree", "--no-messages",
+                                 f"refs/review-base/{self.branch}", rev], capture_output=True, text=True,
+                                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        if result.returncode == 1:
+            return None
+        if result.returncode != 0:
+            raise subprocess.CalledProcessError(result.returncode, "git merge-tree")
+        tree = result.stdout.split()[0]
+        return self.git("-c", "user.name=PhyslibFrontier reviewer", "-c", "user.email=reviewer@localhost",
+                        "commit-tree", tree, "-p", self.tip(), "-p", rev, "-m", message or "merge").decode().strip()
+
     def diff(self, rev: str, context: int) -> str:
         return self.git("diff", "--no-renames", f"-U{context}", "--no-color", "--no-ext-diff", "--no-textconv",
                         self.base(rev), rev).decode(errors="replace")

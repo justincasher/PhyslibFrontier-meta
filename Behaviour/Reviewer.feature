@@ -201,6 +201,39 @@ Feature: What the reviewer does
       When the reviewer tries to submit it twice
       Then it says it can't merge only once
 
+    Scenario: A change made on an older main is submitted once it passes CI merged into the latest main
+      Given a change that passed review
+      And it was made on an older main
+      And Gerrit can merge it
+      And merged into the latest main, it builds and passes CI
+      When the reviewer tries to submit it
+      Then it is submitted
+
+    Scenario: A change that no longer builds with the latest main is sent to its writer
+      Given a change that passed review
+      And it was made on an older main
+      And Gerrit can merge it
+      And merged into the latest main, it no longer builds
+      When the reviewer tries to submit it
+      Then it is not submitted
+      And the reviewer says it can't merge, as it no longer builds with main
+
+    Scenario: While main itself doesn't build, a change made on an older main waits
+      Given a change that passed review
+      And it was made on an older main
+      And Gerrit can merge it
+      And main itself doesn't build
+      When the reviewer tries to submit it
+      Then it is not submitted
+      And the reviewer says it waits until main builds again
+
+    Scenario: A change made on the latest main is submitted even while main doesn't build, as it may fix it
+      Given a change that passed review
+      And Gerrit can merge it
+      And main itself doesn't build
+      When the reviewer tries to submit it
+      Then it is submitted
+
     Scenario: Updates don't use up revisions
       Given a writer's claimed change was sent back 6 times, then passed review
       And it couldn't merge, and its update was sent back

@@ -29,7 +29,8 @@ Below, G is the item.
 
 Keeping up with main (every change, claimed or not): the writer makes each new patch set on the
 latest `main`, so it has no conflicts when it is reviewed. If a change passes review but `main` has
-moved on and it can no longer merge, the reviewer says so with a `conflict` message, and the writer
+moved on and it can no longer merge, or no longer builds and passes CI merged into it, the reviewer
+says so with a `conflict` message, and the writer
 brings it up to date as a new patch set, which is reviewed in full again. For a claim this is like
 being sent back: the writer has `hours` (and may ask for more time) to start. Patch sets made
 after a change first passed review are updates: they don't count toward `revisions` (nor the
@@ -63,6 +64,7 @@ CLAIM, MORE_TIME, WORKING_AGAIN, RELEASED = (f"{WRITER}:{kind}" for kind in
                                              ("claim", "more-time", "working-again", "released"))
 STARTED, STAGE, CLAIM_ENDED = f"{REVIEWER}:started", f"{REVIEWER}:stage", f"{REVIEWER}:claim"
 CONFLICT = f"{REVIEWER}:conflict"   # a change that passed review can't merge: it needs bringing up to date
+HELD = f"{REVIEWER}:held"   # a change that passed review waits to merge until main itself builds again
 DEFAULTS = {"hours": 1.0, "more_time": 3, "revisions": 7, "per_writer": 2, "updates": 4}
 # The reviewer ends its message with this when it abandons a claimed change whose deadline passed;
 # its writer may then come back to it (see can_return).

@@ -25,6 +25,7 @@ try:
     import changelog
     import main
     import reviewer_keys
+    import sandbox
     import static_checks
     LOADED = True
 except ImportError:
@@ -401,11 +402,22 @@ def my_votes(account: int = ME) -> dict:
     return {label: {"all": [{"_account_id": account, "value": 1}]} for label in ("Security-Check", "Verified", "Code-Review")}
 
 
+def step_result(name: str, passed: bool, log_tail: str = ""):
+    return sandbox.Step(name, passed, False, log_tail)
+
+
 def merging(world, info):
     info["labels"] = my_votes()
     world.reviewer = reviewer(world)
     world.reviewer.gerrit = FakeGerrit(info)
-    world.reviewer.repo = mock.Mock(conflicts=lambda rev: world.conflicting)
+    world.reviewer.repo = mock.Mock(conflicts=lambda rev: world.conflicting, tip=lambda: "main",
+                                    base=lambda rev: "main", merged=lambda rev, text: "merged",
+                                    **{"git.return_value": b"Title\n\nTask: question\nQuestion: q\n"})
+    world.reviewer.state = mock.Mock(data={"dependencies": ["deps"], "main_build": {"commit": "main", "key": "deps"}})
+    world.reviewer.refresh_main_build = lambda download=False: None
+    world.reviewer.sandbox = mock.Mock(**{"dependencies.return_value": ("volume", None)})
+    world.reviewer.sandbox.ci.side_effect = lambda volume, logs, main_build=False: world.ci_steps
+    world.ci_steps = [step_result("build", True)]
     world.conflicting = []
 
 
@@ -424,6 +436,46 @@ def others_votes(world):
     world.reviewer.gerrit.info["labels"] = my_votes(1000099)
 
 
+@steps.step("it was made on an older main")
+def older_main(world):
+    world.reviewer.repo.base = lambda rev: "older"
+
+
+@steps.step("merged into the latest main, it builds and passes CI")
+def merged_passes(world):
+    world.ci_steps = [step_result("build", True), step_result("20-style", True)]
+
+
+@steps.step("merged into the latest main, it no longer builds")
+def merged_fails(world):
+    world.ci_steps = [step_result("build", False, "error: unknown identifier 'oldName'")]
+
+
+@steps.step("main itself doesn't build")
+def main_broken(world):
+    world.reviewer.state.data.update(main_build_failed="main", main_build={"commit": "before", "key": "deps"})
+
+
+def submit_on_main(world):
+    with mock.patch.object(main, "dependency_files", return_value={}), \
+            mock.patch.object(main, "dependency_key", return_value="deps"):
+        world.reviewer._submit(world.reviewer.gerrit.info)
+
+
+@steps.step("the reviewer says it can't merge, as it no longer builds with main")
+def says_no_longer_builds(world):
+    notes = world.reviewer.gerrit.notes
+    assert len(notes) == 1 and "no longer passes CI" in notes[0] and "unknown identifier" in notes[0], notes
+    assert changelog.needs_work(world.reviewer.gerrit.info) == "conflict"
+
+
+@steps.step("the reviewer says it waits until main builds again")
+def says_waits(world):
+    notes = world.reviewer.gerrit.notes
+    assert len(notes) == 1 and "doesn't build" in notes[0] and "once `main` builds again" in notes[0], notes
+    assert changelog.needs_work(world.reviewer.gerrit.info) is None
+
+
 @steps.step("Gerrit can merge it")
 def can_merge(world):
     world.reviewer.gerrit.mergeable = True
@@ -436,7 +488,7 @@ def cant_merge(world, path):
 
 @steps.step("the reviewer tries to submit it")
 def submit(world):
-    world.reviewer._submit(world.reviewer.gerrit.info)
+    submit_on_main(world)
 
 
 @steps.step("the reviewer tries to submit it twice")

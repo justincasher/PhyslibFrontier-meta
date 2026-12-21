@@ -78,6 +78,12 @@ class FakeRepo:
     def conflicts(self, rev):
         return self.files
 
+    def tip(self):
+        return "main"
+
+    def base(self, rev):
+        return "main"   # made on the latest main: submitted without building it again
+
 
 @unittest.skipUnless(PACKAGES, "needs the reviewer's packages (anthropic)")
 class Flagging(unittest.TestCase):
@@ -149,6 +155,32 @@ class FindingConflicts(unittest.TestCase):
             repo = sandbox.Repo(str(work), "main")
             repo.fetch("refs/heads/change", 79)
             self.assertEqual(repo.conflicts(repo.git("rev-parse", "refs/review/79").decode().strip()), ["A.lean"])
+
+    def test_a_change_merged_into_main_for_the_merge_test(self):
+        folder = Path(tempfile.mkdtemp())
+        work = folder / "work"
+        run = lambda *args: subprocess.run(["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@x", *args],  # noqa: E731
+                                           check=True, capture_output=True, text=True).stdout.strip()
+        work.mkdir()
+        run("init", "-q", "-b", "main")
+        (work / "A.lean").write_text("a\n")
+        run("add", "-A")
+        run("commit", "-q", "-m", "base")
+        run("checkout", "-q", "-b", "change")
+        (work / "B.lean").write_text("b, the change's\n")
+        run("add", "-A")
+        run("commit", "-q", "-m", "change")
+        run("checkout", "-q", "main")
+        (work / "A.lean").write_text("a, main's\n")
+        run("commit", "-q", "-am", "main")
+        with mock.patch.object(sandbox, "REPO", folder / "bare"):
+            repo = sandbox.Repo(str(work), "main")
+            repo.fetch("refs/heads/change", 79)
+            rev = repo.git("rev-parse", "refs/review/79").decode().strip()
+            merged = repo.merged(rev, "Title\n\nTask: clean-up\n")
+            self.assertEqual(repo.base(merged), repo.tip())
+            self.assertEqual((repo.file(merged, "A.lean"), repo.file(merged, "B.lean")), ("a, main's\n", "b, the change's\n"))
+            self.assertEqual(repo.changed_files(merged), ["B.lean"])   # what the change adds to main
 
 
 if __name__ == "__main__":
