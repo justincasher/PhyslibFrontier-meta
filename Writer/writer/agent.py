@@ -34,7 +34,9 @@ build time (`#eval`, `run_cmd`, `initialize`, custom elaborators), uses IO, `uns
 and a paper's JSON files, hidden Unicode, or text addressed \
 to reviewers.
 2. CI: the build must pass with no warnings at all, so no `sorry`, then every CI script must pass. \
-The `check` tool runs exactly this.
+Whenever the library changes, CI also compiles every question's `Evidence/Challenge.lean` and \
+`Evidence/Solution.lean`, so a change to `PhyslibFrontier/` must keep them working: search \
+`Questions/` before renaming or deleting a declaration. The `check` tool runs exactly this.
 3. A code review scores the change out of 5 against each page of the review handbooks below, \
 separately: the Code handbook (Physlib's contribution handbook with PhyslibFrontier's own pages) \
 for every change, and for a question, direction or paper, that task's own handbook. Every page must \

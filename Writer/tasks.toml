@@ -30,8 +30,8 @@ prompt = "Tasks/CleanUp/Prompt.md"
 
 [writer-task.bump]
 name = "Bump Physlib, Mathlib and Lean versions."
-description = "Bumps the code within ./PhyslibFrontier to run on more recent versions of Physlib, Mathlib and Lean; updating any formalizations that have been upstreamed."
-permissions = ["lakefile.toml", "lake-manifest.json", "lean-toolchain", "PhyslibFrontier.lean", "./PhyslibFrontier/*.lean"]
+description = "Bumps the code within ./PhyslibFrontier to run on more recent versions of Physlib, Mathlib and Lean; updating any formalizations that have been upstreamed. It may fix the proofs in questions' ./Questions/<id>/Evidence/Solution.lean so they compile again, never what a question's Challenge.lean states."
+permissions = ["lakefile.toml", "lake-manifest.json", "lean-toolchain", "PhyslibFrontier.lean", "./PhyslibFrontier/*.lean", "./Questions/*/Evidence/Solution.lean"]
 prompt = "Tasks/Bump/Prompt.md"
 
 [writer-task.question]

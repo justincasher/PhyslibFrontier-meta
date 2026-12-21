@@ -1,108 +1,176 @@
 #!/usr/bin/env python3
-"""Compile the changed Lean files of a question's folder, and check the axioms every changed file uses.
+"""Check each question's evidence: `Challenge.lean` and `Solution.lean` are a comparator pair, and the axioms of
+the changed library files.
 
-The build only compiles the library, `PhyslibFrontier/`. The files under
-`Questions/<question>/Evidence/` state and prove what a question asked, so they are
-the ones a person relies on, and nothing else compiles them. For every changed
-Lean file this script lists the axioms each of its declarations depends on and
-fails on anything but Lean's three standard ones. That catches `sorryAx`, a
-declared `axiom`, and `Lean.ofReduceBool` from `native_decide`.
+The build only compiles the library, `PhyslibFrontier/`. A question's
+`Questions/<question>/Evidence/Challenge.lean` states it in Lean, as lemmas proved by `sorry`, and its
+`Solution.lean` proves the same lemmas, under the same names and with the same statements. They are the files a
+person relies on, and nothing else compiles them.
 
-- The changed library files are checked together, in one Lean process
-  (lib/axioms.lean), from the build: the whole library is read once, every
-  declaration of it is checked again by the kernel (the build, and compiling a
-  question's files, ran the change's code, which could have written to the build's
-  output), and then the axioms are read. This runs whenever any Lean file
-  changed, question files included, and after them, since a question file's axioms are
-  read through the library. The packages come read-only from the downloaded
-  dependencies.
-- Each changed Lean file under `Questions/` is compiled, on top of that library,
-  and fails on an error or on any output at all, so a `sorry` or a leftover
-  `#check` fails here as it does in the build. It is checked as a temporary
-  copy with one command added at its end, which lists its axioms and prints a
-  random token when it finishes; if the token is missing (say the file ends in
-  `#exit`, or redefines `run_cmd`), the check didn't run and the file fails.
+- Which questions: every question whose `Challenge.lean` or `Solution.lean` the change adds or modifies, and every
+  question with either file whenever the change touches the library (`PhyslibFrontier.lean`,
+  `PhyslibFrontier/**.lean`) or a build file (`lakefile.toml`, `lake-manifest.json`, `lean-toolchain`), since then
+  any question's files can break. Both files are read from the change's source, even if only one changed.
+- Each file is compiled on top of the library, a few at a time, to a compiled `.olean` in a temporary folder.
+  `Challenge.lean` may print only `declaration uses 'sorry'` warnings; `Solution.lean` must print nothing. A
+  `Solution.lean` without a `Challenge.lean` fails.
+- Then one Lean process (lib/axioms.lean) reads the whole library from the build, has the kernel check every
+  declaration of it again (the build, and compiling a question's files, ran the change's code, which could have
+  written to the build's output), and lists the axioms of every declaration in the changed library files. It
+  adds each question's two compiled files on top of that library through the kernel too, and compares them: the
+  statements must be the same elaborated expressions, every declaration of `Challenge.lean` a statement rests on
+  must be repeated exactly in `Solution.lean`, only the proofs of `Challenge.lean`'s lemmas may use `sorry`, and
+  nothing in `Solution.lean` may depend on an axiom beyond `propext`, `Classical.choice` and `Quot.sound`. That
+  catches `sorryAx`, a declared `axiom`, and `Lean.ofReduceBool` from `native_decide`. It runs whenever any Lean
+  file changed or any question is checked, after the files are compiled, so the kernel checks the library as it
+  is after everything has run. The packages come read-only from the downloaded dependencies.
 """
 
-import secrets
+from __future__ import annotations
+
+import re
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-from common import SOURCE, changed_lean_files, finish  # noqa: E402
+from common import LIBRARY, ROOT_FILE, SOURCE, changed_files, changed_lean_files, finish  # noqa: E402
 
-# Every declaration the file adds, internal ones included (an `axiom _x` is
-# internal too). Names are fully qualified so the file can't shadow them.
-AXIOM_CHECK = '''
-
-run_cmd do
-  let env ← _root_.Lean.MonadEnv.getEnv
-  let allowed : List _root_.Lean.Name := [``propext, ``Classical.choice, ``Quot.sound]
-  for (declaration, _) in env.constants.map₂.toList do
-    for used in (← _root_.Lean.collectAxioms declaration) do
-      unless allowed.contains used do
-        _root_.Lean.logError m!"AXIOM {declaration} depends on {used}"
-  _root_.Lean.logInfo m!"AXIOM-CHECK-DONE TOKEN"
-'''
+CHECKER = Path(__file__).resolve().parent / "lib" / "axioms.lean"
+BUILD_FILES = {"lakefile.toml", "lake-manifest.json", "lean-toolchain"}
+EVIDENCE = re.compile(r"Questions/([^/]+)/Evidence/(Challenge|Solution)\.lean")
+FILES = ("Challenge", "Solution")
+# The only output `Challenge.lean` may print: its lemmas are proved by `sorry`.
+SORRY_WARNING = re.compile(r".*:\d+:\d+: warning: declaration uses ['`]sorry['`]")
+PARALLEL = 4
+STANDARD = "Only propext, Classical.choice and Quot.sound are allowed."
+DECLARATION = re.compile(r"\s*(?:@\[.*?\]\s*)?(?:(?:private|protected|noncomputable|nonrec|partial|unsafe)\s+)*"
+                         r"(?:lemma|theorem|def|abbrev|instance|structure|class|inductive|opaque|axiom)\s+(\S+)")
 
 
-def check(path: str) -> list[tuple[str, int, str]]:
-    source = (SOURCE / path).read_text(encoding="utf-8")
-    with tempfile.TemporaryDirectory() as scratch:
-        copy = Path(scratch) / "Checked.lean"
-        token = secrets.token_hex(16)
-        copy.write_text(source + AXIOM_CHECK.replace("TOKEN", token), encoding="utf-8")
-        # Like the other Lean scripts, this runs from the built checkout (the working directory), whose
-        # environment has the change's library compiled. `SOURCE` is only read.
-        done = subprocess.run(["lake", "env", "lean", str(copy)], capture_output=True, text=True)
+def evidence(question: str, name: str) -> str:
+    return f"Questions/{question}/Evidence/{name}.lean"
+
+
+def touches_library(changed: list[str]) -> bool:
+    return any(path == ROOT_FILE or path in BUILD_FILES or (path.startswith(f"{LIBRARY}/") and path.endswith(".lean"))
+               for path in changed)
+
+
+def questions_to_check(changed: list[str]) -> list[str]:
+    """The questions whose evidence this change must leave correct."""
+    questions = {match.group(1) for path in changed if (match := EVIDENCE.fullmatch(path))}
+    folder = SOURCE / "Questions"
+    if touches_library(changed) and folder.is_dir():
+        questions |= {q.name for q in folder.iterdir() if any((q / "Evidence" / f"{f}.lean").is_file() for f in FILES)}
+    return sorted(q for q in questions if any((SOURCE / evidence(q, f)).is_file() for f in FILES))
+
+
+def compile_file(question: str, name: str, scratch: Path) -> list[tuple[str, int, str]]:
+    """Compile one of a question's files to `<scratch>/<question>/<name>.olean`, whose module is then `<name>`."""
+    path = evidence(question, name)
+    folder = scratch / question
+    copy = folder / f"{name}.lean"
+    copy.write_text((SOURCE / path).read_text(encoding="utf-8"), encoding="utf-8")
+    # Like the other Lean scripts, this runs from the built checkout (the working directory), whose environment
+    # has the change's library compiled. `SOURCE` is only read.
+    done = subprocess.run(["lake", "env", "lean", f"--root={folder}", "-o", str(folder / f"{name}.olean"), str(copy)],
+                          capture_output=True, text=True)
     output = (done.stdout + done.stderr).replace(str(copy), path).strip()
-    finished = f"AXIOM-CHECK-DONE {token}" in output
-    output = "\n".join(line for line in output.splitlines() if "AXIOM-CHECK-DONE" not in line).strip()
-    axioms = [line.split("AXIOM ", 1)[1] for line in output.splitlines() if "AXIOM " in line]
-    if axioms:
-        return [(path, 1, f"`{line}`. Only propext, Classical.choice and Quot.sound are allowed.")
-                for line in dict.fromkeys(axioms)]
-    # A library file's own errors and warnings are the build's to report; a question file has only this script.
-    if path.startswith("Questions/") and (done.returncode or output):
-        return [(path, 1, "does not compile cleanly:\n" + "\n".join("      " + line for line in output.splitlines()[:40]))]
-    if done.returncode and not path.startswith("Questions/"):
-        return [(path, 1, "could not be checked for axioms because it does not compile.")]
-    if not finished:
-        return [(path, 1, "stopped the axiom check from running (for example with `#exit`, or by redefining "
-                          "`run_cmd`), so its axioms are unknown.")]
+    unexpected = [line for line in output.splitlines() if not (name == "Challenge" and SORRY_WARNING.fullmatch(line))]
+    if done.returncode or unexpected:
+        allowed = " other than `declaration uses 'sorry'`" if name == "Challenge" else ""
+        return [(path, 1, f"does not compile cleanly (no error, warning or other output{allowed} is allowed):\n"
+                 + "\n".join("      " + line for line in (unexpected or output.splitlines())[:40]))]
     return []
 
 
-def check_library(paths: list[str]) -> list[tuple[str, int, str]]:
-    """The changed library files, in one Lean process that first has the kernel check the whole library again."""
-    script = Path(__file__).resolve().parent / "lib" / "axioms.lean"
-    done = subprocess.run(["lake", "env", "lean", "--run", str(script)], capture_output=True, text=True)
-    output = (done.stdout + done.stderr).strip()
-    lines = output.splitlines()
-    if done.returncode == 0 and any(line.startswith("AXIOMS-OK ") for line in lines):
-        return []
-    axioms = [line.removeprefix("AXIOM ").split(" ", 1) for line in lines if line.startswith("AXIOM ")]
-    if axioms:
-        return [(file, 1, f"`{what}`. Only propext, Classical.choice and Quot.sound are allowed.")
-                for file, what in dict.fromkeys(tuple(a) for a in axioms if len(a) == 2)]
+def declaration_line(path: str, decl: str) -> int:
+    """The line of `path` that declares `decl`, or 1."""
+    last = decl.rsplit(".", 1)[-1].strip("«»")
+    try:
+        lines = (SOURCE / path).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return 1
+    for number, line in enumerate(lines, 1):
+        match = DECLARATION.match(line)
+        if match and match.group(1).rsplit(".", 1)[-1].strip("«»") == last:
+            return number
+    return 1
+
+
+def comparison(fields: list[str]) -> tuple[str, int, str]:
+    """A `COMPARE <question> <Challenge|Solution> <declaration> <reason>` line of the checker, for the author."""
+    question, name, decl, reason = fields
+    path = evidence(question, name if name in FILES else "Challenge")
+    reason = reason[:600]
+    if decl == "-":
+        return (path, 1, f"This file {reason}.")
+    return (path, declaration_line(path, decl), f"`{decl}` {reason}.")
+
+
+def check_lean(questions: list[str], listing: Path) -> list[tuple[str, int, str]]:
+    """The changed library files and the questions' compiled files, in one Lean process that first has the kernel
+    check the whole library again."""
+    done = subprocess.run(["lake", "env", "lean", "--run", str(CHECKER), str(listing)], capture_output=True, text=True)
+    lines = (done.stdout + done.stderr).strip().splitlines()
     kernel = [line.removeprefix("KERNEL ") for line in lines if line.startswith("KERNEL ")]
     if kernel:
-        return [("PhyslibFrontier", 1, "the library as built doesn't pass the kernel's check, so its axioms can't be "
-                                       f"trusted: {kernel[0][:500]}")]
-    return [("PhyslibFrontier", 1, "the axiom check of the library didn't finish:\n"
-             + "\n".join("      " + line for line in lines[-20:]))]
+        return [(LIBRARY, 1, "the library as built doesn't pass the kernel's check, so its axioms and the questions' "
+                             f"evidence can't be trusted: {kernel[0][:500]}")]
+    problems = []
+    axioms = [line.removeprefix("AXIOM ").split(" ", 1) for line in lines if line.startswith("AXIOM ")]
+    problems += [(file, 1, f"`{what}`. {STANDARD}") for file, what in dict.fromkeys(tuple(a) for a in axioms if len(a) == 2)]
+    compared = [line.split("\t")[1:] for line in lines if line.startswith("COMPARE\t")]
+    problems += [comparison(fields) for fields in compared if len(fields) == 4]
+    passed = {line.split("\t", 1)[1] for line in lines if line.startswith("COMPARATOR-OK\t")}
+    finished = any(line.startswith("AXIOMS-OK ") for line in lines) and all(
+        q in passed or any(fields[0] == q for fields in compared) for q in questions)
+    if not problems and (done.returncode or not finished):
+        return [(LIBRARY, 1, "the check of the library's axioms and the questions' evidence didn't finish:\n"
+                 + "\n".join("      " + line for line in lines[-20:]))]
+    return problems
+
+
+def main() -> int:
+    changed = changed_files()
+    lean = changed_lean_files()
+    problems = [(path, 1, "isn't part of a question's evidence: the only Lean files in a question's folder are "
+                          "`Evidence/Challenge.lean` and `Evidence/Solution.lean`.")
+                for path in lean if path.startswith("Questions/") and not EVIDENCE.fullmatch(path)]
+    questions = questions_to_check(changed)
+    with tempfile.TemporaryDirectory() as folder:
+        scratch = Path(folder)
+        jobs = []
+        for question in questions:
+            if not (SOURCE / evidence(question, "Challenge")).is_file():
+                problems.append((evidence(question, "Solution"), 1, "has no `Challenge.lean` beside it: a solution "
+                                 "proves the lemmas `Challenge.lean` states, so state the question there first."))
+                continue
+            (scratch / question).mkdir()
+            jobs += [(question, name) for name in FILES if (SOURCE / evidence(question, name)).is_file()]
+        with ThreadPoolExecutor(PARALLEL) as pool:
+            compiled = dict(zip(jobs, pool.map(lambda job: compile_file(*job, scratch), jobs)))
+        for found in compiled.values():
+            problems += found
+        # The checker compares each question whose Challenge.lean compiled, with its Solution.lean if that did too.
+        sent = [q for q in questions if (q, "Challenge") in compiled and not compiled[(q, "Challenge")]]
+        listing = scratch / "questions.txt"
+        listing.write_text("".join(
+            f"{q}\t{scratch / q / 'Challenge.olean'}\t"
+            f"{scratch / q / 'Solution.olean' if compiled.get((q, 'Solution')) == [] else ''}\n" for q in sent))
+        # Last, whenever any Lean file changed or a question is checked: compiling a question's files runs its
+        # code too, so the kernel checks the library's compiled files as they are after everything has run.
+        if lean or questions:
+            problems += check_lean(sent, listing)
+    return finish("Question evidence and axioms", problems,
+                  "A question's Challenge.lean states lemmas proved by `sorry` (and nothing else may use `sorry`); its "
+                  "Solution.lean proves each under the same name with the same statement, repeating exactly what "
+                  "the statements rest on, with no output when compiled. No changed file may rest on an axiom "
+                  "beyond Lean's three standard ones.")
 
 
 if __name__ == "__main__":
-    changed = changed_lean_files()
-    library = [path for path in changed if not path.startswith("Questions/")]
-    problems = [problem for path in changed if path.startswith("Questions/") for problem in check(path)]
-    # The library last, whenever any Lean file changed: compiling a question's file runs its code too, and a
-    # question file's axioms are read through the library's compiled files, so the kernel checks those as they are
-    # after everything has run. Then no check here rests on the security check having caught such code.
-    problems += check_library(library) if changed else []
-    sys.exit(finish("Question evidence and axioms", problems,
-                    "A question's Lean files must compile with no error, warning or other output, and no changed file "
-                    "may rest on an axiom beyond Lean's three standard ones."))
+    sys.exit(main())

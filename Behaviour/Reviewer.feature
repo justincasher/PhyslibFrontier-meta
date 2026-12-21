@@ -48,6 +48,21 @@ Feature: What the reviewer does
       When the reviewer checks which question's evidence it cleans up
       Then it fails, saying one question at a time
 
+    Scenario: The version bump may fix the proofs in questions' solutions
+      Given a change for the task "bump" that changes "Questions/q1/Evidence/Solution.lean" and "Questions/q2/Evidence/Solution.lean"
+      When the reviewer checks what it touches
+      Then nothing is wrong
+
+    Scenario: Fixing several questions' solutions isn't cleaning up their evidence
+      Given a change for the task "bump" that changes "Questions/q1/Evidence/Solution.lean" and "Questions/q2/Evidence/Solution.lean"
+      When the reviewer checks which question's evidence it cleans up
+      Then nothing is wrong
+
+    Scenario: The version bump can't change what a question asks
+      Given a change for the task "bump" that changes "lakefile.toml" and "Questions/q1/Evidence/Challenge.lean"
+      When the reviewer checks what it touches
+      Then it fails, listing "Questions/q1/Evidence/Challenge.lean"
+
   Rule: A writer's change may only mark its goal finished
 
     A goal's status is one word in its Status file, "ongoing" or "finished"; a goal without one is
@@ -402,6 +417,34 @@ Feature: What the reviewer does
       When the reviewer posts its verdict
       Then the review's record on the server holds that reason
       And the verdict doesn't
+
+  Rule: A question's challenge and solution are a pair
+
+    CI compiles a question's `Challenge.lean`, its lemmas proved by `sorry`, and its `Solution.lean`, which
+    must prove the same lemmas with the same statements; a Lean checker compares the two (here it is stood in
+    for, and so is `lake`).
+
+    Scenario: A change to a question's solution compiles its challenge too
+      Given the questions "q1" and "q2", each with a challenge and a solution
+      When CI checks the question evidence of a change to "Questions/q1/Evidence/Solution.lean"
+      Then the challenge and the solution of "q1" are compiled, and nothing of "q2"
+
+    Scenario: A change to the library checks every question's evidence
+      Given the questions "q1" and "q2", each with a challenge and a solution
+      When CI checks the question evidence of a change to "PhyslibFrontier/QFT/Basic.lean"
+      Then the challenge and the solution of "q1" are compiled
+      And the challenge and the solution of "q2" are compiled
+
+    Scenario: A solution with no challenge fails
+      Given the question "q1" with a solution but no challenge
+      When CI checks the question evidence of a change to "Questions/q1/Evidence/Solution.lean"
+      Then the question evidence check fails, saying "has no `Challenge.lean` beside it"
+
+    Scenario: A solution that proves a different statement fails
+      Given the questions "q1" and "q2", each with a challenge and a solution
+      And the checker finds that "foo" in the solution of "q1" "doesn't prove the same statement as in Challenge.lean"
+      When CI checks the question evidence of a change to "Questions/q1/Evidence/Solution.lean"
+      Then the question evidence check fails, saying "`foo` doesn't prove the same statement"
 
   Rule: Static security checks, before anything is built
 

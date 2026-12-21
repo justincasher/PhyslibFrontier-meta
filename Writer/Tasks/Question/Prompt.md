@@ -7,15 +7,15 @@ A question is a physics result to establish, proposed on PhyslibArena and approv
 | File | What it holds |
 | --- | --- |
 | `PhyslibFrontier/…` | The theory: definitions and results, with full documentation, in the folder Physlib would use (for example `PhyslibFrontier/QuantumMechanics/Hydrogen/`; handbook page Location.md). Most progress goes here. |
-| `Questions/<question ID>/Evidence/Challenge.lean` | The question stated precisely in Lean, as `def challenge : Prop := ...`, so it needs no proof and no `sorry`. |
-| `Questions/<question ID>/Evidence/Solution.lean` | A proof of the challenge, `lemma solution : challenge := ...`, built from results in `PhyslibFrontier/`. Only once it is fully proved. |
+| `Questions/<question ID>/Evidence/Challenge.lean` | The question stated precisely in Lean, as one or more lemmas proved by `sorry`, for example `lemma ground_state_energy : ... := sorry`. The definitions they need belong in `PhyslibFrontier/`; one here is allowed but discouraged, and none may use `sorry` or be `private`. |
+| `Questions/<question ID>/Evidence/Solution.lean` | The proof: every lemma of `Challenge.lean`, under the same name and with exactly the same statement, built from results in `PhyslibFrontier/`. It repeats exactly any definition of `Challenge.lean` the statements use, and may add helper lemmas. Only once every lemma is fully proved. |
 | `Questions/<question ID>/Evidence/Basic.md` | **Strictly evidence**, for a physicist: what Lean that exists shows about the question. It names the declarations (in the question's files or the library), states each in physics notation with its assumptions, says why they capture the question, gives references, and says plainly what isn't shown yet. Nothing else: no status, plans, surveys of the literature or ideas. |
 | `Questions/<question ID>/Status` | One word: `finished` once the question is fully answered (below). A question without it is ongoing. |
 | `Questions/<question ID>/Scratchpad.md` | Notes for the other writers, given to you in `<scratchpad>`: what is done, what was tried and didn't work, why the question can't be stated yet, ideas and next steps. |
 
 Not every question needs `Challenge.lean` and `Solution.lean`. When the library itself concretely gives the answer (for example a definition and the results the question asks for), `Basic.md` can give that answer by naming those declarations.
 
-The files in `Questions/` aren't part of the library, so `lake build` doesn't compile them, although CI's copyright, style and no-`theorem` checks still apply. Compile every Lean file in `Questions/` you change yourself, with `lake env lean Questions/<question ID>/Evidence/Challenge.lean` (and the same for `Solution.lean`): it must compile with no errors, no warnings and no `sorry`. Each starts with the copyright header and `import PhyslibFrontier`.
+The files in `Questions/` aren't part of the library, so `lake build` doesn't compile them, although CI's copyright, style and no-`theorem` checks still apply. Compile them yourself, with `lake env lean Questions/<question ID>/Evidence/Challenge.lean` (and the same for `Solution.lean`): `Challenge.lean` may only warn that its lemmas use `sorry`, and `Solution.lean` must compile with no errors, no warnings and no `sorry`. Each starts with the copyright header and then exactly `import PhyslibFrontier`. CI compiles both whenever either or the library changes, and checks that `Solution.lean` proves exactly the statements of `Challenge.lean` (compared as Lean expressions, not as text) with no axiom beyond Lean's three standard ones. A change to the library must keep every question's files compiling.
 
 ### Steps
 

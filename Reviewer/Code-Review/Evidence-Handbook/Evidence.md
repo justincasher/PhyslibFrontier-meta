@@ -6,15 +6,17 @@ The evidence lives in `Questions/<question>/Evidence/`, and the writers' notes b
 
 | File | Holds |
 | --- | --- |
-| `Evidence/Challenge.lean` | The question stated in Lean, as `def challenge : Prop := ...` |
-| `Evidence/Solution.lean` | Its proof, `lemma solution : challenge := ...`, built from results in `PhyslibFrontier/` |
+| `Evidence/Challenge.lean` | The question stated in Lean, as one or more lemmas proved by `sorry` |
+| `Evidence/Solution.lean` | The same lemmas, under the same names and with the same statements, proved from results in `PhyslibFrontier/` |
 | `Evidence/Basic.md` | Strictly the evidence for a physicist: what Lean that exists shows about the question |
 | `Scratchpad.md` | Notes the writers leave each other: status, what was tried, ideas, next steps |
 | `Status` | One word, `ongoing` or `finished`; a question without one is ongoing |
 
 Not every question needs `Challenge.lean` and `Solution.lean`: when the library itself concretely gives the answer, `Basic.md` can give it by naming those declarations.
 
-The build shows the Lean is correct. This page checks that it says what the question asks, and that `Basic.md` says what the Lean shows. The Code handbook checks the Lean's quality separately.
+The two files are a pair, and CI checks that they match: `Challenge.lean` imports only `PhyslibFrontier`, and only the proofs of its lemmas use `sorry`; `Solution.lean` proves each of those lemmas under the same name with exactly the same statement (compared as Lean expressions, not as text), repeats exactly every definition of `Challenge.lean` the statements use, and depends on no axiom beyond Lean's three standard ones. Definitions the challenge needs belong in `PhyslibFrontier/`; one in `Challenge.lean` is allowed, but discouraged.
+
+CI shows the Lean is correct and that the solution proves the challenge's statements. This page checks that those statements say what the question asks, and that `Basic.md` says what the Lean shows. The Code handbook checks the Lean's quality separately.
 
 A change may make partial progress, for example only stating the challenge, or only adding library results the question will need. Judge each section on what the change adds or modifies.
 
@@ -52,7 +54,7 @@ Where the question fixes units, signs, normalisations, or which existing Physlib
 
 ## 4. The solution proves the challenge
 
-`Solution.lean` must prove `challenge` itself, not a variant of it, and only once it is fully proved. It should be short and put together results from `PhyslibFrontier/`; anything reusable belongs in the library, not in the question's files.
+`Solution.lean` exists only once every lemma of `Challenge.lean` is fully proved. CI checks that it proves exactly those statements, so this page needn't compare them; it checks the proof's shape. It should be short and put together results from `PhyslibFrontier/`: it may add helper lemmas, but anything reusable belongs in the library, not in the question's files.
 
 <a id="basic"></a>
 
@@ -80,7 +82,7 @@ A change may mark its question finished by writing `finished` to `Questions/<que
 
 The question is finished only when, as the change leaves it:
 
-- it is solved: `Solution.lean` proves `challenge` with no `sorry`, or `Basic.md` gives the answer by naming library declarations that concretely give it;
+- it is solved: `Solution.lean` proves every lemma of `Challenge.lean` with no `sorry`, or `Basic.md` gives the answer by naming library declarations that concretely give it;
 - the challenge, or those declarations, state everything the question asks, in full and in its conventions (sections 1 to 3), not a special case or part of it;
 - `Basic.md` describes that answer exactly (section 5).
 

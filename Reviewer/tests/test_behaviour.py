@@ -8,7 +8,10 @@ Run from the repository root: python3 -m unittest discover -s Reviewer/tests
 """
 
 import datetime
+import importlib.machinery
+import importlib.util
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -256,14 +259,95 @@ def only_arena(world):
     assert world.problem and f"only its account `{CFG['arena']['account']}` uploads" in world.problem, world.problem
 
 
+@steps.step('a change for the task "{task}" that changes "{first}" and "{second}"')
+def task_change(world, task, first, second):
+    commit(world, f"Title\n\nTask: {task}\n", [first, second])
+
+
 @steps.step("the reviewer checks which question's evidence it cleans up")
 def check_evidence(world):
-    world.problem = main.evidence_question(TASKS["clean-up"], world.files)[1]
+    world.problem = main.evidence_question(TASKS[main.TASK_LINE.findall(world.commit)[-1]], world.files)[1]
 
 
 @steps.step("it fails, saying one question at a time")
 def one_at_a_time(world):
     assert world.problem and "one question's evidence at a time" in world.problem, world.problem
+
+
+# ------------------------------------------------------------ a question's challenge and solution
+
+CHALLENGE = "import PhyslibFrontier\n\nlemma foo : True := sorry\n"
+SOLUTION = "import PhyslibFrontier\n\nlemma foo : True := trivial\n"
+
+
+def evidence_file(world, question, name, text):
+    if not hasattr(world, "source"):
+        world.source, world.checker_finds = Path(tempfile.mkdtemp()), []
+    path = world.source / "Questions" / question / "Evidence" / f"{name}.lean"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+@steps.step('the questions "{first}" and "{second}", each with a challenge and a solution')
+def two_questions(world, first, second):
+    for question in (first, second):
+        evidence_file(world, question, "Challenge", CHALLENGE)
+        evidence_file(world, question, "Solution", SOLUTION)
+
+
+@steps.step('the question "{question}" with a solution but no challenge')
+def orphan_solution(world, question):
+    evidence_file(world, question, "Solution", SOLUTION)
+
+
+@steps.step('the checker finds that "{decl}" in the solution of "{question}" "{reason}"')
+def checker_finds(world, decl, question, reason):
+    world.checker_finds.append(f"COMPARE\t{question}\tSolution\t{decl}\t{reason}")
+
+
+@steps.step('CI checks the question evidence of a change to "{path}"')
+def run_evidence(world, path):
+    script = ROOT / "Reviewer" / "CI-scripts" / "80-question-evidence"
+    loader = importlib.machinery.SourceFileLoader("question_evidence", str(script))
+    evidence = importlib.util.module_from_spec(importlib.util.spec_from_loader("question_evidence", loader))
+    loader.exec_module(evidence)
+    (world.source / path).parent.mkdir(parents=True, exist_ok=True)
+    if not (world.source / path).exists():
+        (world.source / path).write_text("")
+    changed = world.source / "changed.txt"
+    changed.write_text(path + "\n")
+    world.compiled = []
+
+    def run(args, **kwargs):   # `lake env lean`: compiling a file prints nothing; the checker passes what isn't found
+        if "--run" in args:
+            sent = [line.split("\t")[0] for line in Path(args[-1]).read_text().splitlines()]
+            found = [line for line in world.checker_finds if line.split("\t")[1] in sent]
+            ok = [f"COMPARATOR-OK\t{q}" for q in sent if not any(line.split("\t")[1] == q for line in found)]
+            return mock.Mock(returncode=1 if found else 0, stdout="\n".join(["AXIOMS-OK 1 0", *found, *ok]), stderr="")
+        world.compiled.append((Path(args[-1]).parent.name, Path(args[-1]).stem))
+        return mock.Mock(returncode=0, stdout="", stderr="")
+    with mock.patch.object(evidence, "SOURCE", world.source), mock.patch("common.SOURCE", world.source), \
+            mock.patch("common.CHANGED_FILES", changed), mock.patch.object(evidence.subprocess, "run", run), \
+            mock.patch("builtins.print") as printed:
+        world.result = evidence.main()
+    world.output = "\n".join(" ".join(map(str, c.args)) for c in printed.call_args_list)
+
+
+@steps.step('the challenge and the solution of "{question}" are compiled, and nothing of "{other}"')
+def compiled_only(world, question, other):
+    assert sorted(world.compiled) == [(question, "Challenge"), (question, "Solution")], world.compiled
+    assert world.result == 0, world.output
+
+
+@steps.step('the challenge and the solution of "{question}" are compiled')
+def compiled(world, question):
+    assert {(question, "Challenge"), (question, "Solution")} <= set(world.compiled), world.compiled
+    assert world.result == 0, world.output
+
+
+@steps.step('the question evidence check fails, saying "{words}"')
+def evidence_fails(world, words):
+    assert world.result == 1 and words in world.output, world.output
 
 
 # ------------------------------------------------------------ claims

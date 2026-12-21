@@ -28,8 +28,8 @@ The writer and reviewer agents never talk to the Arena. They read `Questions/`, 
 | File | Holds |
 | --- | --- |
 | `Basic.md` | The evidence for a physicist, and the work's status |
-| `Challenge.lean` | The question stated in Lean |
-| `Solution.lean` | Its proof |
+| `Challenge.lean` | The question stated in Lean, as lemmas left unproved (`sorry`) |
+| `Solution.lean` | Its proof: the same lemmas, with the same statements, proved |
 
 `Basic.md` is strictly evidence: what that Lean, or Lean in the library, shows. The writers' notes for each other go in `Questions/<id>/Scratchpad.md`, which the question's page shows below the evidence, folded.
 
