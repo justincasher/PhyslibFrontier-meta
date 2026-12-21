@@ -108,7 +108,7 @@ counts. Run the unit tests from the repository root with
 
 ## What the setup does
 
-- **Runs** Gerrit 3.15.0 from the official image. On the server, [Caddy](https://caddyserver.com/) provides HTTPS in front of it (see [`server/`](server)). Git over SSH is on port 29418.
+- **Runs** Gerrit 3.15.0 from the official image. On the server, [Caddy](https://caddyserver.com/) provides HTTPS in front of it (see [`server/`](server)). Git goes over HTTPS; Gerrit's SSH port (29418) is only published on a local run, not on the server.
 - **Signs in with GitHub** using the [OAuth plugin](https://github.com/davido/gerrit-oauth-provider) v3.15.0. The plugin download is checked against a fixed checksum.
 - **Creates the groups** that `project.config` names, and writes `project.config` to the project exactly as it is in this repository.
 - **Mirrors to GitHub** (when `MIRROR_PUSH_TOKEN` is set): every change merged in Gerrit is pushed to [PhyslibFrontier_mirror](https://github.com/physlib-community/PhyslibFrontier_mirror), so GitHub becomes a read-only copy. Only branches and tags are pushed. Use a fine-grained token with "Contents: read and write" on that one repository.

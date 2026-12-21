@@ -67,3 +67,18 @@ class StatusTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BackupCheckTest(unittest.TestCase):
+    """The status page's Backups check, from the record Core/server/backup writes."""
+
+    def record(self, hours_ago, result="ok", offsite="yes"):
+        when = (status.now() - status.dt.timedelta(hours=hours_ago)).isoformat(timespec="seconds")
+        return lambda: {"time": when, "result": result, "message": "3 repositories and the settings, 2M", "offsite": offsite}
+
+    def test_a_recent_off_site_backup_is_ok(self):
+        self.assertEqual(status.check_backup(self.record(5))["state"], status.OK)
+
+    def test_a_failed_old_missing_or_local_only_backup_warns(self):
+        for read in (self.record(5, result="failed"), self.record(40), self.record(5, offsite=""), lambda: None):
+            self.assertEqual(status.check_backup(read)["state"], status.WARN)

@@ -59,6 +59,8 @@ DISK_PATH = os.environ.get("DISK_PATH", "/data")
 ARENA_URL = os.environ.get("ARENA_URL", "").rstrip("/")   # the Arena's public address; empty = don't show it
 UPDATE_STATE = os.environ.get("UPDATE_STATE", "")          # file written by Core/server/update
 UPDATE_STALE = dt.timedelta(minutes=30)                    # the updater runs every 5 minutes
+BACKUP_STATE = os.environ.get("BACKUP_STATE", "")          # file written by Core/server/backup
+BACKUP_STALE = dt.timedelta(hours=36)                      # the backup runs every night
 INTERVAL = 60
 WAIT_WARN = dt.timedelta(hours=1)         # a change waiting longer than this for review
 MIRROR_LAG_WARN = dt.timedelta(minutes=15)
@@ -196,6 +198,32 @@ def check_updates(read) -> dict:
     return {"state": OK, "summary": f"Running {commit}, deployed {ago(deployed)}; last checked {ago(checked)}"}
 
 
+def check_backup(read) -> dict:
+    """The last nightly backup (Core/server/backup): failed, too old, or only on this disk."""
+    try:
+        record = read()
+    except (OSError, ValueError):
+        return {"state": WARN, "summary": "Could not read the backup record"}
+    if record is None:
+        return {"state": WARN, "summary": "No backup has run yet"}
+    when = dt.datetime.fromisoformat(record["time"])
+    if record.get("result") != "ok":
+        return {"state": WARN, "summary": f"The last backup, {ago(when)}, failed: {record.get('message', 'unknown error')}"}
+    if now() - when > BACKUP_STALE:
+        return {"state": WARN, "summary": f"The last backup was {ago(when)}; the nightly timer may have stopped"}
+    if record.get("offsite") != "yes":
+        return {"state": WARN, "summary": f"Backed up {ago(when)}, but only on this server's disk (set BACKUP_REMOTE)"}
+    return {"state": OK, "summary": f"Backed up {ago(when)}: {record.get('message', '')}"}
+
+
+def read_backup_record() -> dict | None:
+    try:
+        with open(BACKUP_STATE) as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return None
+
+
 _mirror_mismatch_since: dt.datetime | None = None
 
 
@@ -283,6 +311,8 @@ def refresh() -> None:
     }
     if UPDATE_STATE:
         checks["Core updates"] = check_updates(read_local_update_record)
+    if BACKUP_STATE:
+        checks["Backups"] = check_backup(read_backup_record)
     if ARENA_URL:
         checks["Arena"] = check_arena()
         checks["Arena updates"] = check_updates(read_arena_update_record)

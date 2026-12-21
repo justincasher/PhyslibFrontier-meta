@@ -3,8 +3,8 @@
 # Paths here are relative to Core/.
 services:
   gerrit:
-    ports:
-      - "${SSH_PORT:-29418}:29418"   # git over SSH
+    # Git over SSH (29418) is not published: everyone uses HTTPS with an HTTP password, and an
+    # open SSH port is one more way in. To publish it, add a ports entry in a compose override.
     # The Arena, when it runs on this machine, reaches Gerrit on the private
     # physlib-front network as physlib-core-gerrit.
     networks:
@@ -15,6 +15,7 @@ services:
   status:
     environment:
       UPDATE_STATE: /update/update.json
+      BACKUP_STATE: /update/backup.json   # written by ./backup, every night
       TLS_CONNECT: ${TLS_CONNECT:-}
       ARENA_URL: ${ARENA_URL:-}      # the Arena's public address, to show on the status page
     volumes:

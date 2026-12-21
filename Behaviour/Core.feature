@@ -20,6 +20,12 @@ Feature: What the Core does
     Scenario: Nobody may push straight to main
       Then no one may push to main directly
 
+    Scenario: A change is a single commit
+      Then nobody may upload a merge commit
+
+    # The votes and submit are exclusive on main, so Gerrit's default grants to every signed-in user
+    # (Code-Review -1..+1) don't apply. Adding a patch set to someone else's change stays open: writers
+    # take over stalled changes that way, so the reviewer checks who uploaded each patch set.
     Scenario: Only the reviewer servers may vote, merge and abandon
       Then only Certified Reviewers may vote on "Verified", "Security-Check" and "Code-Review"
       And only Certified Reviewers may submit

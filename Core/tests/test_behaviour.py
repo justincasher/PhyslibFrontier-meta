@@ -105,7 +105,20 @@ def anyone_uploads(world):
 def no_direct_push(world):
     pushes = granted("push")
     assert set(pushes) == {'access "refs/for/refs/heads/main"'}, pushes   # only review uploads
-    assert values('access "refs/for/refs/heads/main"', "exclusiveGroupPermissions") == ["push"]
+    assert values('access "refs/for/refs/heads/main"', "exclusiveGroupPermissions") == ["push pushMerge"]
+
+
+@steps.step("nobody may upload a merge commit")
+def no_merge_commits(world):
+    # Exclusive with no grant: All-Projects' pushMerge for Registered Users doesn't reach main.
+    assert "pushMerge" in values('access "refs/for/refs/heads/main"', "exclusiveGroupPermissions")[0].split()
+    assert granted("pushMerge") == {}, granted("pushMerge")
+
+
+def exclusive_on_main(permission: str) -> bool:
+    """Whether refs/heads/main's own grants replace inherited ones (All-Projects gives Registered Users
+    Code-Review -1..+1 on refs/heads/* unless main's rule is exclusive)."""
+    return permission in " ".join(values('access "refs/heads/main"', "exclusiveGroupPermissions")).split()
 
 
 @steps.step('only Certified Reviewers may vote on "{a}", "{b}" and "{c}"')
@@ -113,11 +126,13 @@ def only_reviewers_vote(world, a, b, c):
     for label in (a, b, c):
         grants = granted(f"label-{label}")
         assert grants == {'access "refs/heads/main"': [f"-1..+1 {REVIEWERS}"]}, (label, grants)
+        assert exclusive_on_main(f"label-{label}"), f"label-{label} must be exclusive on main"
 
 
 @steps.step("only Certified Reviewers may submit")
 def only_reviewers_submit(world):
     assert granted("submit") == {'access "refs/heads/main"': [REVIEWERS]}, granted("submit")
+    assert exclusive_on_main("submit"), "submit must be exclusive on main"
 
 
 @steps.step("only Certified Reviewers may abandon a change they don't own")

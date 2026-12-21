@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Back up the Core's data. Run every night by the timer that ./setup installs; safe to run by hand.
+#
+#   ./Core/server/backup
+#
+# Writes Core/server/backups/nightly-<time>/: a git bundle of every repository on the Core (the project,
+# its whole review history in NoteDb, and All-Users and All-Projects: accounts and settings), and
+# etc.tgz (Gerrit's site settings, including its secrets). Gerrit keeps running: a bundle is a consistent
+# copy of each repository's refs. Keeps the newest 14 nightly backups (and leaves the ones ./setup makes
+# before a Gerrit upgrade alone).
+#
+# Off-site: with BACKUP_REMOTE set in Core/server/.env to an rsync-over-SSH target (user@host:path), each
+# backup is copied there too, with this user's SSH key. A backup only on this disk is lost with it.
+#
+# Records the result in Core/server/.state/backup.json; the status page warns when the last backup failed
+# or is more than 36 hours old.
+set -euo pipefail
+# shellcheck source=lib/common.sh
+. "$(dirname "$0")/lib/common.sh"
+
+check_tools
+load_env_file || die "$SERVER_DIR/.env is missing; run $SERVER_DIR/setup first."
+
+record_backup() {   # result, message
+  mkdir -p "$STATE_DIR"
+  printf '{"time": "%s", "result": "%s", "message": "%s", "offsite": "%s"}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" "$1" "$(printf '%s' "$2" | tr -d '"\\')" "${BACKUP_REMOTE:+yes}" \
+    > "$STATE_DIR/backup.json.tmp"
+  mv "$STATE_DIR/backup.json.tmp" "$STATE_DIR/backup.json"
+}
+on_exit() { local rc=$?; [ "$rc" -eq 0 ] || record_backup failed "the backup stopped with an error; see: journalctl -u physlib-core-backup"; }
+trap on_exit EXIT
+
+image="$(docker inspect --format '{{.Config.Image}}' "$DOCKER_PROJECT-gerrit-1" 2>/dev/null)" \
+  || die "Gerrit isn't running here."
+dir="$SERVER_DIR/backups/nightly-$(date -u +%Y%m%d-%H%M%S)"
+mkdir -p "$dir"
+chmod 700 "$SERVER_DIR/backups" "$dir"
+
+say "Bundling every repository into $dir"
+# The Gerrit image has git. Read-only mounts; safe.directory because the volume belongs to Gerrit's user.
+docker run --rm --network none --user "$(id -u):$(id -g)" --entrypoint sh \
+  -v "${DOCKER_PROJECT}_git:/from:ro" -v "$dir:/to" "$image" -c '
+    set -e
+    find /from -name "*.git" -type d -prune | sort | while read -r repo; do
+      name="$(printf "%s" "${repo#/from/}" | tr "/" "_")"
+      git -c safe.directory="*" -C "$repo" bundle create "/to/$name.bundle" --all 2>/dev/null
+      git -c safe.directory="*" bundle verify --quiet "/to/$name.bundle" 2>/dev/null || { echo "bad bundle: $name" >&2; exit 1; }
+      echo "$name"
+    done'
+docker run --rm --network none -v "${DOCKER_PROJECT}_etc:/from:ro" -v "$dir:/to" python:3.12-slim \
+  sh -c "tar czf /to/etc.tgz -C /from . && chown $(id -u):$(id -g) /to/etc.tgz"
+chmod 600 "$dir"/*
+
+# Keep the newest 14 nightly backups.
+# shellcheck disable=SC2012
+ls -1dt "$SERVER_DIR"/backups/nightly-*/ 2>/dev/null | tail -n +15 | while read -r old; do rm -rf "$old"; done
+
+offsite=""
+if [ -n "${BACKUP_REMOTE:-}" ]; then
+  say "Copying it to $BACKUP_REMOTE"
+  rsync -a --chmod=D700,F600 -e "ssh -o BatchMode=yes" "$dir" "$BACKUP_REMOTE/"
+  offsite=", copied off-site"
+fi
+size="$(du -sh "$dir" | cut -f1)"
+bundles=("$dir"/*.bundle)
+record_backup ok "${#bundles[@]} repositories and the settings, $size$offsite"
+say "Backed up to $dir ($size)$offsite"

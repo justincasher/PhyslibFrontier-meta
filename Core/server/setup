@@ -153,6 +153,45 @@ docker image prune -f >/dev/null 2>&1 || true
 record_update ok "deployed" deployed
 [ "$AUTO_UPDATE" = yes ] && install_update_timer
 
+# A backup every night (./backup): git bundles of every repository and Gerrit's settings. Installed on
+# every run, including from ./update, so a server set up before this existed gets it too.
+install_backup_timer() {
+  command -v systemctl >/dev/null && [ -d /run/systemd/system ] || return 0
+  local sudo="" unit="physlib-core-backup"
+  [ "$(id -u)" -eq 0 ] || sudo="sudo"
+  [ -z "$sudo" ] || sudo -n true 2>/dev/null || { echo "Install the backup timer as root: see Core/server/README.md." >&2; return 0; }
+  [ -f "/etc/systemd/system/$unit.timer" ] && return 0
+  say "Installing the nightly backup timer ($unit)"
+  $sudo tee "/etc/systemd/system/$unit.service" >/dev/null <<UNIT
+[Unit]
+Description=Back up the PhyslibFrontier Core's repositories and settings ($REPO_DIR)
+After=docker.service
+
+[Service]
+Type=oneshot
+User=$(id -un)
+WorkingDirectory=$REPO_DIR
+ExecStart=$SERVER_DIR/backup
+TimeoutStartSec=2h
+UNIT
+  $sudo tee "/etc/systemd/system/$unit.timer" >/dev/null <<UNIT
+[Unit]
+Description=Back up the PhyslibFrontier Core every night
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+  $sudo systemctl daemon-reload
+  $sudo systemctl enable --now "$unit.timer" >/dev/null
+  echo "Logs: journalctl -u $unit"
+}
+install_backup_timer
+
 if [ "$FROM_UPDATE" = no ]; then
   say "Done"
   cat <<EOF

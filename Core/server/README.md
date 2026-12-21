@@ -20,7 +20,7 @@ What the Core does once it's running is described in [`Core/README.md`](../READM
 - **A Linux server** (Ubuntu 24.04 or similar) with at least 2 CPUs, 4 GB of memory and 40 GB of disk.
 - **Docker** with Docker Compose 2.23 or newer (https://docs.docker.com/engine/install/), and your user in the `docker` group.
 - **git.**
-- **Open ports:** 80 and 443 (HTTPS) and 29418 (git over SSH).
+- **Open ports:** 80 and 443 (HTTPS). Git goes over HTTPS with an HTTP password; Gerrit's SSH port is not published.
 - **DNS:** the address in [`gerrit.config`](../gerrit.config) (`canonicalWebUrl`) points at the server.
 - **A GitHub OAuth app** for "Sign in with GitHub" (https://github.com/settings/developers, or under the organisation):
   - Homepage URL: `https://frontier.physlib.io/`
@@ -105,4 +105,11 @@ Secrets are never put in container environment variables (where `docker inspect`
 
 ## Back up
 
-Gerrit's data is in the volumes `physlib-core_git`, `physlib-core_db`, `physlib-core_etc`, `physlib-core_plugins` and `physlib-core_data`. Back them up off the machine. Gerrit upgrades make their own copy in `Core/server/backups/`, but that copy is on the same disk and contains `secure.config`, so keep any copy private.
+`./setup` installs a nightly timer, `physlib-core-backup`, that runs [`backup`](backup) at about 03:30:
+
+- **What:** a git bundle of every repository on the Core, which covers the project, its whole review history (Gerrit keeps it in git, NoteDb), and `All-Users` and `All-Projects` (accounts and settings), plus `etc.tgz`, Gerrit's site settings with `secure.config`. Gerrit keeps running.
+- **Where:** `Core/server/backups/nightly-<time>/`, the newest 14 kept. Set `BACKUP_REMOTE` in `.env` (for example a Hetzner Storage Box, `u123456@u123456.your-storagebox.de:physlib-core-backups`) and each backup is also copied there with rsync over SSH, using this user's SSH key. Until it is set, the status page warns that backups are only on this disk.
+- **Check:** the status page's *Backups* line says when the last one ran and whether it failed. Logs: `journalctl -u physlib-core-backup`. Run one now: `./Core/server/backup`.
+- **Restore:** stop Gerrit, then for each bundle `git clone --mirror <name>.bundle` into a fresh `physlib-core_git` volume at the repository's path (the bundle's name is the path with `/` as `_`), unpack `etc.tgz` into `physlib-core_etc`, and start it again with `./setup`, which reindexes.
+
+Gerrit upgrades also make a full copy of the volumes in `Core/server/backups/` first. Every backup holds `secure.config`, so keep all copies private.

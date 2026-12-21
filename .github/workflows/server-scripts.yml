@@ -3,6 +3,10 @@
 # sure the copies stay identical and every script is valid shell.
 name: Server scripts
 
+# The checks only read the repository.
+permissions:
+  contents: read
+
 on:
   pull_request:
   push:
@@ -43,7 +47,7 @@ jobs:
           done
       - name: Scripts pass shellcheck
         run: |
-          shellcheck -x -S warning Core/server/setup Core/server/update Core/server/lib/common.sh \
+          shellcheck -x -S warning Core/server/setup Core/server/update Core/server/backup Core/server/lib/common.sh \
             Arena/server/setup Arena/server/update Arena/server/lib/common.sh Arena/server/entrypoint.sh \
             Reviewer/server/setup Reviewer/server/update Reviewer/server/lib/common.sh Core/initial-setup \
             Writer/setup Writer/write
