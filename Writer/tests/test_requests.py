@@ -136,7 +136,7 @@ class FetchingPages(unittest.TestCase):
 def image_has_pdftotext() -> bool:
     image = "physlib-writer-sandbox:latest"
     return bool(shutil.which("docker")) and subprocess.run(
-        ["docker", "run", "--rm", "--network", "none", image, "sh", "-c", "command -v pdftotext"],
+        ["docker", "run", "--rm", "--pull", "never", "--network", "none", image, "sh", "-c", "command -v pdftotext"],
         capture_output=True).returncode == 0
 
 

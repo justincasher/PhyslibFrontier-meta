@@ -250,8 +250,8 @@ def pdf_text(data: bytes) -> str | None:
     Docker isn't running, or the sandbox image is older than pdftotext in it (./Writer/setup --refresh)."""
     with WRITER_SETTINGS.open("rb") as handle:
         image = tomllib.load(handle)["sandbox"]["image"]
-    command = ["docker", "run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL",
-               "--security-opt", "no-new-privileges:true", "--user", f"{os.getuid()}:{os.getgid()}",
+    command = ["docker", "run", "--rm", "-i", "--pull", "never", "--network", "none", "--read-only",
+               "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--user", f"{os.getuid()}:{os.getgid()}",
                "--memory", "2g", "--pids-limit", "64", image, "timeout", "120", "pdftotext", "-layout", "-", "-"]
     try:
         result = subprocess.run(command, input=data, capture_output=True, timeout=300)
