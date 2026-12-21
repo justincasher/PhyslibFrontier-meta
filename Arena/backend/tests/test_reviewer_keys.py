@@ -87,6 +87,21 @@ class ReviewerKeysTest(unittest.TestCase):
         self.assertIsNotNone(self.keys.lease("reviewer-1", "x"))
         self.assertEqual(self.keys.mine("alice")[0]["total_reviews"], 4)
 
+    def test_one_author_has_at_most_so_many_reviews_a_day_on_keys_open_to_anyone(self):
+        self.keys.anyone_per_author = 2
+        key = self.add(limit=50)
+        mine = self.add(owner="mallory", scope="own", limit=50)
+        first = self.keys.lease("reviewer-1", "carol", change=1, patch_set=1)
+        self.assertIsNotNone(self.keys.lease("reviewer-1", "Carol", change=1, patch_set=2))
+        self.assertIsNone(self.keys.lease("reviewer-1", "carol", change=1, patch_set=3))   # 2 a day for carol
+        self.assertIsNotNone(self.keys.lease("reviewer-1", "dave", change=2, patch_set=1))   # others aren't held up
+        self.keys.report("reviewer-1", {"id": key["id"], "state": "", "used": False, "use": first["use"]})
+        self.assertIsNotNone(self.keys.lease("reviewer-1", "carol", change=1, patch_set=3))   # one given back
+        for patch_set in range(5):   # someone's own key isn't counted
+            self.assertEqual(self.keys.lease("reviewer-1", "mallory", change=3, patch_set=patch_set)["id"], mine["id"])
+        self.clock.now += 86400
+        self.assertIsNotNone(self.keys.lease("reviewer-1", "carol", change=1, patch_set=4))   # a new day
+
     def test_an_unused_review_is_given_back(self):
         key = self.add(limit=1)
         self.keys.lease("reviewer-1", "x")

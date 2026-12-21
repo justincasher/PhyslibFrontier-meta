@@ -27,6 +27,7 @@ except ImportError:
 
 CFG = tomllib.loads((ROOT / "Reviewer" / "reviewer.toml").read_text()) if PACKAGES else {}
 PASSED = "Security-Check+1 Verified+1 Code-Review+1"
+ME = 1000002   # this reviewer's Gerrit account
 
 
 def verdict(patch_set: int, votes: str = PASSED, minute: int = 0) -> dict:
@@ -39,6 +40,7 @@ def change(messages: list[dict], patch_set: int, claimed: bool = False) -> dict:
               "_revision_number": 1}] if claimed else []
     return {"_number": 79, "project": "PhyslibFrontier", "status": "NEW", "work_in_progress": False,
             "current_revision": "abc", "messages": claim + messages,
+            "labels": {label: {"all": [{"_account_id": ME, "value": 1}]} for label in ("Security-Check", "Verified", "Code-Review")},
             "revisions": {"abc": {"_number": patch_set, "ref": f"refs/changes/79/79/{patch_set}",
                                   "commit": {"message": "Title\n\nTask: question\nQuestion: q\n"}}}}
 
@@ -82,13 +84,20 @@ class Flagging(unittest.TestCase):
     def reviewer(self, info, mergeable, files=("PhyslibFrontier.lean",)):
         reviewer = main.Reviewer.__new__(main.Reviewer)
         reviewer.cfg, reviewer.gerrit, reviewer.repo = CFG, FakeGerrit(info, mergeable), FakeRepo(list(files))
-        reviewer.state = mock.Mock(data={})
+        reviewer.state, reviewer.account_id = mock.Mock(data={}), ME
         return reviewer
 
     def test_a_change_that_can_merge_is_submitted(self):
         reviewer = self.reviewer(change([verdict(2)], 2), mergeable=True)
         reviewer._submit(reviewer.gerrit.info)
         self.assertEqual((reviewer.gerrit.submitted, reviewer.gerrit.notes), ([79], []))
+
+    def test_only_a_change_this_reviewer_passed_is_submitted(self):
+        info = change([verdict(2)], 2)
+        info["labels"]["Verified"]["all"] = [{"_account_id": 1000099, "value": 1}]   # another account's +1
+        reviewer = self.reviewer(info, mergeable=True)
+        reviewer._submit(info)
+        self.assertEqual(reviewer.gerrit.submitted, [])
 
     def test_one_that_cant_is_flagged_once_naming_the_files(self):
         info = change([verdict(2)], 2, claimed=True)

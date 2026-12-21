@@ -155,7 +155,8 @@ class ReviewerKeys:
 
     def lease(self, change: int, owner: str, providers: list[str], patch_set: int | None = None) -> Lease | None:
         """A reviewer key of one of `providers` for reviewing `change` (patch set `patch_set`), whose author's
-        Gerrit username (their GitHub login) is `owner`, or None. The Arena counts it against the key's daily
+        Gerrit username (their GitHub login) is `owner`, or None. Its author is whoever uploaded that patch
+        set (main.uploader), so a key for its owner's own changes only reviews patch sets they uploaded. The Arena counts it against the key's daily
         limit, and records the use for the key's owner to see."""
         if not self.enabled or not providers:
             return None

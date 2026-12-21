@@ -37,6 +37,12 @@ Feature: What the reviewer does
       When the reviewer checks what it touches
       Then it fails, saying the writer must be updated to the new names
 
+    Scenario: Only PhyslibArena's account uploads a change for a PhyslibArena task
+      Given PhyslibArena's change adding the question "q1", approved by a maintainer
+      And someone else uploaded its latest patch set
+      When the reviewer checks it came from PhyslibArena
+      Then it fails, saying only PhyslibArena's account uploads these changes
+
     Scenario: A clean-up may touch one question's evidence at a time
       Given a clean-up change that changes "Questions/q1/Evidence/Basic.md" and "Questions/q2/Evidence/Basic.md"
       When the reviewer checks which question's evidence it cleans up
@@ -147,6 +153,13 @@ Feature: What the reviewer does
       When the reviewer tries to submit it
       Then it is submitted
 
+    Scenario: Only a change this reviewer passed is submitted
+      Given a change that passed review
+      And its votes are another account's, not this reviewer's
+      And Gerrit can merge it
+      When the reviewer tries to submit it
+      Then it is not submitted
+
     Scenario: A change that passed review but can't merge is sent to its writer
       Given a change that passed review
       And Gerrit can't merge it, because it conflicts in "PhyslibFrontier.lean"
@@ -191,6 +204,11 @@ Feature: What the reviewer does
       Given the Arena offers alice's key for her own changes only, for bob's change
       When the reviewer asks for a key
       Then it doesn't use the key, and tells the Arena
+
+    Scenario: A patch set someone else uploaded onto a change never spends the change owner's key
+      Given alice's change, whose latest patch set bob uploaded
+      When the reviewer chooses a key for it
+      Then it asks the Arena for a key for bob's patch set, not alice's
 
     Scenario: The Arena is told which change and patch set a key is for, so its owner can see it
       Given the Arena has a key for anyone's changes

@@ -91,6 +91,16 @@ def last(pattern: re.Pattern, text: str) -> str | None:
     return found[-1] if found else None
 
 
+def uploader(change: dict) -> str:
+    """The Gerrit username of whoever uploaded the change's current patch set (with DETAILED_ACCOUNTS).
+
+    Not always the change's owner: anyone may upload a patch set onto an open change (writers take
+    over each other's changes that way), so what a patch set may do, and whose key reviews it, goes
+    by who uploaded it."""
+    revision = (change.get("revisions") or {}).get(change.get("current_revision")) or {}
+    return (revision.get("uploader") or {}).get("username") or ""
+
+
 def task_allows(path: str, permissions: list[str], question: str | None, direction: str | None = None,
                 paper: str | None = None) -> bool:
     """Whether a task's permissions let it change `path`. Same rule as Writer/writer/workspace.py."""
@@ -363,7 +373,8 @@ class Reviewer:
     def submit_approved(self) -> None:
         """Submit every change whose votes allow it but that hasn't merged: the reviewer submits a change
         when it votes, but Gerrit may not have been ready to merge it then, or `main` may have moved on
-        so that it can't merge (then _submit says so, once, for its writer to bring it up to date)."""
+        so that it can't merge (then _submit says so, once, for its writer to bring it up to date).
+        Only a change this reviewer itself passed is submitted (_approved_by_me)."""
         if not self.cfg["gerrit"]["submit"]:
             return
         gerrit_cfg = self.cfg["gerrit"]
@@ -492,8 +503,10 @@ class Reviewer:
 
     def choose_key(self, change: dict) -> bool:
         """The key for reviewing `change`: a reviewer key from the Arena (its author's own first), of the
-        provider that reviewed it first, if any. False, and the change waits, when there is none."""
-        owner = (change.get("owner") or {}).get("username") or ""
+        provider that reviewed it first, if any. False, and the change waits, when there is none. Its
+        author is whoever uploaded the patch set, not the change's owner, so that someone else's patch
+        set on a change never spends the owner's own key."""
+        owner = uploader(change)
         available = ai.providers(self.cfg)
         try:
             first = self.reviewed_by(change)
@@ -676,10 +689,22 @@ class Reviewer:
         if all(value > 0 for value in labels.values()) and len(labels) == 3:
             self._submit(change)
 
+    def _approved_by_me(self, change: dict) -> bool:
+        """Whether the change's current patch set carries this reviewer's own +1 on all three labels.
+        Gerrit's `is:submittable` only asks that each label has a +1 from someone allowed to give it."""
+        info = self.gerrit.get(f"changes/{self.gerrit.change_id(change)}?o=DETAILED_LABELS")
+        labels = (info or {}).get("labels") or {}
+        return self.account_id is not None and all(
+            any(vote.get("_account_id") == self.account_id and (vote.get("value") or 0) > 0
+                for vote in (labels.get(label) or {}).get("all") or [])
+            for label in ("Security-Check", "Verified", "Code-Review"))
+
     def _submit(self, change: dict) -> None:
         if not self.cfg["gerrit"]["submit"]:
             return
         try:
+            if not self._approved_by_me(change):
+                return
             mergeable = self.gerrit.get(f"changes/{self.gerrit.change_id(change)}/revisions/current/mergeable")
         except GerritError as error:
             log(f"Couldn't ask Gerrit whether change {change['_number']} can merge: {error}")
@@ -797,7 +822,8 @@ class Reviewer:
         before this.
         """
         account = self.cfg["arena"]["account"]
-        if change.get("owner", {}).get("username") != account:
+        # The patch set's uploader too: anyone may upload a patch set onto an open change of the Arena's.
+        if change.get("owner", {}).get("username") != account or uploader(change) != account:
             return (f"Questions, directions and papers are added and changed through PhyslibArena, where a maintainer "
                     f"approves them; only its account `{account}` uploads these changes.")
         if not last(APPROVED_LINE, commit_message):

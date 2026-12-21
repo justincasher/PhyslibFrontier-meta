@@ -51,6 +51,9 @@ updates = 4
 # when it starts). Each key's owner sets how many reviews a day it may do.
 [reviewer_keys]
 arena_url = "https://arena.physlib.io/"
+# Keys open to anyone review at most this many patch sets a day by one author
+# (whoever uploaded the patch set). The Arena reads this.
+anyone_daily_per_author = 20
 
 # The votes this reviewer casts. Each label runs from -1 to +1
 # (Core/project.config). A change merges only when every label has a +1
