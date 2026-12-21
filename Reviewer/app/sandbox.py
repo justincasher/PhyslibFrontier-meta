@@ -52,6 +52,16 @@ class DependencyError(Exception):
     """The change's toolchain or dependencies come from a source that isn't allowed."""
 
 
+class InfraError(RuntimeError):
+    """A problem on the reviewer's side (Docker, the server's disk, the dependency download, Gerrit, the
+    AI provider), not the change's: the review is tried again later, and the change is never voted on
+    for it. Its message is the reviewer's own words, fit to post."""
+
+
+# Below this much free disk, "No space left on device" in a step's output is the server's problem.
+LOW_DISK_BYTES = 10 * 2**30
+
+
 _STATIC_CHECKS = None
 
 
@@ -437,7 +447,14 @@ class Sandbox:
             except subprocess.TimeoutExpired:
                 subprocess.run(["docker", "rm", "-f", container], capture_output=True)
                 code = 124
-        return Step(name, code == 0, code == 124, _tail(log, ci["log_lines"]))
+        tail = _tail(log, ci["log_lines"])
+        # Docker exits 125 when it couldn't run the container at all (its own message starts "docker:").
+        if code == 125 and "docker:" in tail:
+            raise InfraError(f"Docker couldn't run the `{name}` step")
+        # A full disk is the server's problem, unless it is the step's own /tmp that filled up.
+        if code != 0 and "No space left on device" in tail and shutil.disk_usage(log.parent).free < LOW_DISK_BYTES:
+            raise InfraError(f"the reviewer server ran out of disk space in the `{name}` step")
+        return Step(name, code == 0, code == 124, tail)
 
     def dependencies(self, key: str, files: dict[str, str], ready: list[str], log: Path) -> tuple[str, Step | None]:
         """The volume holding the packages for this dependency set, downloading them if needed.

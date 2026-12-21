@@ -451,6 +451,154 @@ def abandons_out_of_updates(world):
     assert why and "had all 4 updates" in why, why
 
 
+# ------------------------------------------------------------ when the reviewer can't finish
+
+MAINTAINER = 1000020
+
+
+def retrying(world, change_):
+    world.reviewer = reviewer(world)
+    world.reviewer.state = mock.Mock(data={"reviewed": {}, "attempts": {}, "rechecks": []})
+    world.reviewer.ai, world.posted, world.change = None, [], change_
+    world.reviewer._post = lambda c, rev, labels, text, comments, trailer="": world.posted.append((labels, text))
+    world.reviewer._mark_reviewed = lambda rev, result: world.reviewer.state.data["reviewed"].__setitem__(rev, result)
+
+
+@steps.step("a change whose review is cut short because downloading its dependencies failed")
+def cut_short(world):
+    retrying(world, change([], 1))
+
+    def review(c):
+        raise main.InfraError("downloading its dependencies failed")
+    world.reviewer.review = review
+
+
+@steps.step("the reviewer reviews it")
+def reviews_once(world):
+    with mock.patch.object(main.time, "time", return_value=START), mock.patch.object(main.traceback, "print_exc"):
+        world.reviewer.review_with_retries(world.change)
+
+
+@steps.step("the reviewer reviews it {n} times")
+def reviews_times(world, n):
+    for _ in range(int(n)):
+        reviews_once(world)
+
+
+@steps.step("nothing is posted on the change")
+def nothing_posted(world):
+    assert world.posted == [], world.posted
+
+
+@steps.step("it is tried again after {n} minutes, and not before")
+def tried_again_after(world, n):
+    with mock.patch.object(main.time, "time", return_value=START + int(n) * 60 - 1):
+        assert world.reviewer._retry_later("abc")
+    with mock.patch.object(main.time, "time", return_value=START + int(n) * 60):
+        assert not world.reviewer._retry_later("abc")
+
+
+@steps.step("it says, with no vote, that the problem is on the reviewer's side and a person needs to look")
+def gave_up(world):
+    assert len(world.posted) == 1, world.posted
+    labels, text = world.posted[0]
+    assert labels == {} and "reviewer's side, not the change's" in text and "person needs to look" in text, text
+    assert "`recheck`" in text, text
+
+
+@steps.step("a sandbox step that Docker couldn't start")
+def docker_fails(world):
+    world.box = main.Sandbox.__new__(main.Sandbox)
+    world.box.cfg, world.box.image, world.box.runtime, world.box.prefix = CFG, "image", "runsc", "p"
+    world.log = Path(__import__("tempfile").mkdtemp()) / "build.log"
+
+    def run(args, stdout=None, **kwargs):
+        stdout.write(b"docker: Error response from daemon: failed to create task.\n")
+        return mock.Mock(returncode=125)
+    world.run = run
+
+
+@steps.step("the step runs")
+def step_runs(world):
+    with mock.patch.object(main.subprocess, "run", world.run):
+        try:
+            world.box._step("build", ["lake", "build"], mounts=[], network="none", workdir="/work",
+                            timeout_minutes=1, log=world.log)
+            world.error = None
+        except main.InfraError as error:
+            world.error = error
+
+
+@steps.step("the review is cut short by a problem on the reviewer's side")
+def infra_error(world):
+    assert isinstance(world.error, main.InfraError) and isinstance(world.error, main.INFRA_ERRORS), world.error
+
+
+def looked_at(world, votes):
+    retrying(world, change([verdict(10, 1, votes)], 1))
+    world.change["owner"]["username"] = "writer"
+    world.reviewer.state.data["reviewed"]["abc"] = "gave up"
+    world.reviewer.gerrit = mock.Mock(**{"group_members.side_effect": lambda group: [
+        {"_account_id": MAINTAINER, "username": "maintainer"}] if group == "Certified Reviewers" else []})
+
+
+@steps.step("a change the reviewer gave up on")
+def gave_up_on(world):
+    looked_at(world, "")
+
+
+@steps.step("a change the reviewer sent back")
+def sent_back_one(world):
+    looked_at(world, SENT_BACK)
+
+
+def commented(world, account, text, minutes=20):
+    world.change["messages"].append({**message(minutes, None, f"Patch Set 1:\n\n{text}", 1, account),
+                                     "id": f"m{len(world.change['messages'])}"})
+
+
+@steps.step('a member of Certified Reviewers commented "{text}" on it')
+def maintainer_commented(world, text):
+    commented(world, MAINTAINER, text)
+
+
+@steps.step('a member of Certified Reviewers had commented "{text}" on it before that')
+def maintainer_commented_before(world, text):
+    commented(world, MAINTAINER, text, minutes=5)
+
+
+@steps.step('the change\'s owner commented "{text}" on it')
+def owner_commented(world, text):
+    commented(world, AUTHOR, text)
+
+
+@steps.step("the reviewer looks at the change")
+def looks(world):
+    world.rechecked = 0
+    world.reviewer.recheck(world.change)
+    if "abc" not in world.reviewer.state.data["reviewed"]:
+        world.rechecked += 1
+        world.reviewer.state.data["reviewed"]["abc"] = "reviewed again"
+
+
+@steps.step("the reviewer looks at the change twice")
+def looks_twice(world):
+    looks(world)
+    first = world.rechecked
+    looks(world)
+    world.rechecked += first
+
+
+@steps.step("the patch set is reviewed again, once")
+def reviewed_again(world):
+    assert world.rechecked == 1, world.rechecked
+
+
+@steps.step("the patch set isn't reviewed again")
+def not_again(world):
+    assert world.rechecked == 0, world.rechecked
+
+
 # ------------------------------------------------------------ reviewer keys
 
 class FakeKeys:

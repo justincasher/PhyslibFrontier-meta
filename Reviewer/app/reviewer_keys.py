@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ai import PROVIDERS, ReviewUnavailable
+from sandbox import InfraError
 
 KEYHOLDER = Path(__file__).with_name("keyholder.py")
 SCOPES = ("own", "anyone")
@@ -204,7 +205,8 @@ class ReviewerKeys:
 
     def run(self, lease: Lease, op: str, args: dict | None = None):
         """One use of a reviewer key in its own process (keyholder.py). Returns the result; raises
-        KeyProblem, KeyRefused, ReviewUnavailable or RuntimeError."""
+        KeyProblem, KeyRefused, ReviewUnavailable or InfraError (the provider's API failed for a reason
+        that isn't the key's, or the key process failed: tried again later)."""
         key = {"id": lease.id, "owner": lease.owner, "scope": lease.scope, "ciphertext": lease.ciphertext,
                "provider": lease.provider}
         request = json.dumps({"key": key, "op": op, "args": args or {}, "cfg": self.cfg})
@@ -214,7 +216,7 @@ class ReviewerKeys:
         try:
             outcome = json.loads(result.stdout)
         except ValueError:
-            raise RuntimeError(f"the key process ended without an answer (exit code {result.returncode})") from None
+            raise InfraError(f"the key process ended without an answer (exit code {result.returncode})") from None
         if "result" in outcome:
             return outcome["result"]
         if "key_problem" in outcome:
@@ -223,7 +225,7 @@ class ReviewerKeys:
             raise KeyRefused(outcome["refused"])
         if "unavailable" in outcome:
             raise ReviewUnavailable(outcome["unavailable"])
-        raise RuntimeError(outcome.get("error", "the key process failed"))
+        raise InfraError(f"the AI wasn't available ({outcome.get('error', 'the key process failed')})")
 
 
 class NoKey(Exception):

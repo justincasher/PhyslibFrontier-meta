@@ -184,6 +184,59 @@ Feature: What the reviewer does
       When the reviewer tries to submit it
       Then the reviewer abandons it, as it has had all 4 updates
 
+  Rule: When the reviewer can't finish a review
+
+    A review cut short by a problem on the reviewer's side (Docker, the server's disk, the dependency
+    download, Gerrit, the AI provider) isn't the change's fault: it is tried again after 10 minutes,
+    an hour, then every 6 hours, up to 8 times, and the change is never voted on for it. A crash is
+    tried again the same way, up to 3 times. After the last attempt the reviewer says, with no vote,
+    that a person needs to look. A `recheck` comment then asks for the patch set to be reviewed again.
+
+    Scenario: A problem on the reviewer's side is tried again later, with no vote
+      Given a change whose review is cut short because downloading its dependencies failed
+      When the reviewer reviews it
+      Then nothing is posted on the change
+      And it is tried again after 10 minutes, and not before
+
+    Scenario: Each attempt waits longer
+      Given a change whose review is cut short because downloading its dependencies failed
+      When the reviewer reviews it 3 times
+      Then it is tried again after 360 minutes, and not before
+
+    Scenario: After its last attempt the reviewer says a person needs to look, with no vote
+      Given a change whose review is cut short because downloading its dependencies failed
+      When the reviewer reviews it 8 times
+      Then it says, with no vote, that the problem is on the reviewer's side and a person needs to look
+
+    Scenario: Docker failing to start a step is the reviewer's problem, not the change's
+      Given a sandbox step that Docker couldn't start
+      When the step runs
+      Then the review is cut short by a problem on the reviewer's side
+
+    Scenario: A maintainer's recheck reviews the patch set again, once
+      Given a change the reviewer gave up on
+      And a member of Certified Reviewers commented "Recheck" on it
+      When the reviewer looks at the change twice
+      Then the patch set is reviewed again, once
+
+    Scenario: The change's owner may recheck a patch set that got no vote
+      Given a change the reviewer gave up on
+      And the change's owner commented "recheck" on it
+      When the reviewer looks at the change
+      Then the patch set is reviewed again, once
+
+    Scenario: The change's owner can't recheck a patch set that was voted on
+      Given a change the reviewer sent back
+      And the change's owner commented "recheck" on it
+      When the reviewer looks at the change
+      Then the patch set isn't reviewed again
+
+    Scenario: A recheck from before the last verdict doesn't count
+      Given a change the reviewer gave up on
+      And a member of Certified Reviewers had commented "recheck" on it before that
+      When the reviewer looks at the change
+      Then the patch set isn't reviewed again
+
   Rule: Reviewer keys
 
     Scenario: A failing key is reported, and the review goes on with another of the same provider

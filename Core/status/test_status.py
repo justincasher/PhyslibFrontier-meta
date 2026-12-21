@@ -31,6 +31,18 @@ class StatusTest(unittest.TestCase):
         self.assertEqual(status.STATE["pipeline"]["checked"], good["checked"])
         self.assertIsNotNone(status.STATE["pipeline"]["error"])
 
+    def test_a_change_the_reviewer_gave_up_on_needs_a_person_and_isnt_waiting(self):
+        def change(*texts):
+            return {"current_revision": "r", "revisions": {"r": {"_number": 2}},
+                    "messages": [{"tag": status.REVIEWER_TAG, "_revision_number": 2, "date": f"2026-12-17 10:0{i}:00",
+                                  "message": text} for i, text in enumerate(texts)]}
+        self.assertEqual(status.review_state(change()), "waiting")
+        self.assertEqual(status.review_state(change("Patch Set 2:\n\nThe reviewer couldn't finish.")), "needs_person")
+        self.assertEqual(status.review_state(change("Patch Set 2: Security-Check+1 Verified+1\n\nCode review: no vote.")),
+                         "needs_person")
+        self.assertEqual(status.review_state(change("Patch Set 2:\n\ngave up", "Patch Set 2: Verified-1\n\nCI: failed.")),
+                         "reviewed")
+
     def test_version_refresh_retains_pinned_snapshot(self):
         pinned = {"revision": "a" * 40, "lean": "lean"}
         with patch.object(status, "pinned_versions", return_value=pinned):
