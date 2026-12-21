@@ -170,6 +170,46 @@ Feature: What the writer does
       When the writer looks for a change to work on
       Then it picks that change
 
+  Rule: Only code I uploaded, or that passed the security check, runs on my computer
+
+    Anyone may upload a patch set to any open change, so my change's latest patch set may not be mine.
+
+    Scenario: My change with my own latest patch set is revised before the security check ran
+      Given my change was sent back before the security check ran
+      When the writer looks for a change to work on
+      Then it picks that change
+
+    Scenario: My change with someone else's latest patch set waits for the security check
+      Given my change was sent back before the security check ran, its latest patch set uploaded by someone else
+      When the writer looks for a change to work on
+      Then it picks nothing
+
+    Scenario: Asked for by number, it is refused too
+      Given my change was sent back before the security check ran, its latest patch set uploaded by someone else
+      When I ask the writer to revise it with --change
+      Then it refuses, saying that patch set hasn't passed the security check
+
+    Scenario: Once that patch set passed the security check, it is revised
+      Given my change was sent back after passing the security check, its latest patch set uploaded by someone else
+      When the writer looks for a change to work on
+      Then it picks that change
+
+  Rule: The agent reads feedback only from the reviewers, the change's owner and me
+
+    Anyone may comment on a change, and the agent would take what they wrote as directions.
+
+    Scenario: A stranger's messages and comments are left out
+      Given my change was sent back, with feedback from the reviewer, from me and from a stranger
+      When the writer gathers the feedback for the agent
+      Then the agent reads the reviewer's feedback and mine
+      And not the stranger's
+
+    Scenario: On someone else's change, its owner's feedback is read too
+      Given someone else's change was sent back, with feedback from the reviewer, from its owner and from a stranger
+      When the writer gathers the feedback for the agent
+      Then the agent reads the reviewer's feedback and its owner's
+      And not the stranger's
+
   Rule: Working on one question with --loop
 
     `work --loop --question ID` keeps working on that one question (likewise `--direction ID` or

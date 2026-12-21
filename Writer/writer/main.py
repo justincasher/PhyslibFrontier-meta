@@ -189,6 +189,22 @@ OTHERS_IDLE_DAYS = 3     # someone else's change is revised only after this long
 reviewer_cfg_cache: dict = {}
 
 
+class Redirected(urllib.error.URLError):
+    """The Core server answered with a redirect, which the writer doesn't follow."""
+
+
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Every request to the Core carries your password, and urllib would send it on to wherever a
+    redirect points. So a redirect is an error instead."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise Redirected(f"the Core server redirected {req.full_url} to {newurl}, which the writer doesn't follow, "
+                         "so your password isn't sent there. Check [core] url in Writer/writer.toml.")
+
+
+GERRIT = urllib.request.build_opener(_RefuseRedirects)
+
+
 def gerrit_request(cfg: dict, env: dict, path: str, body: object = None):
     """GET (or with a body, POST) the Core's REST API as you."""
     password = (SECRETS / "gerrit-http-password").read_text().strip()
@@ -198,7 +214,7 @@ def gerrit_request(cfg: dict, env: dict, path: str, body: object = None):
     data = None if body is None else json.dumps(body).encode()
     if data is not None:
         headers["Content-Type"] = "application/json; charset=UTF-8"
-    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=60) as response:
+    with GERRIT.open(urllib.request.Request(url, data=data, headers=headers), timeout=60) as response:
         text = response.read().decode().removeprefix(")]}'")
     return json.loads(text) if text.strip() else None
 
@@ -399,12 +415,14 @@ def first_revisable(candidates: list[dict], tasks: dict, me: int, number: int | 
             continue
         if change.get("current_revision") in skipped and number is None:
             continue   # someone else's change this writer gave up on: left to its owner
-        # Someone else's change is taken over only once its latest patch set passed the security check:
-        # the writer builds and runs the change it revises, on this computer.
-        if (change.get("owner") or {}).get("_account_id") != me and not passed_security(change):
+        # The writer builds and runs the change it revises, on this computer: so only a patch set you
+        # uploaded, or one that passed the security check (someone else's change is taken over only then).
+        if not safe_to_run(change, me):
             if number is not None:
-                raise SystemExit(f"Change {number} is someone else's, and its latest patch set hasn't passed the "
-                                 "security check, so a writer doesn't take it over.")
+                whose = "someone else's" if (change.get("owner") or {}).get("_account_id") != me else \
+                    "yours, but its latest patch set was uploaded by someone else"
+                raise SystemExit(f"Change {number} is {whose}, and that patch set hasn't passed the security "
+                                 "check, so the writer won't run it on this computer.")
             continue
         # A change for a question, direction or paper is only ever revised by the writer holding it,
         # and a claimed one only while its claim stands (the reviewer abandons it once the claim lapses).
@@ -463,6 +481,14 @@ def passed_security(change: dict) -> bool:
     return bool(latest) and latest["votes"].get("Security-Check", 0) > 0
 
 
+def safe_to_run(change: dict, me: int) -> bool:
+    """Whether the writer may build and run the change's latest patch set on this computer: you uploaded it,
+    or it passed the security check. Anyone may upload a patch set to any open change, so a change being
+    yours doesn't make its latest patch set yours."""
+    revision = change["revisions"][change["current_revision"]]
+    return (revision.get("uploader") or {}).get("_account_id") == me or passed_security(change)
+
+
 LAPSED_DAYS = 14   # how far back a writer looks for its own changes lost to a deadline
 # Patch sets of other people's changes this writer gave up on: it can't abandon them, so it leaves them to
 # their owner (or the reviewer's clean-up of idle changes) rather than try them again.
@@ -510,13 +536,14 @@ def return_to_lapsed(cfg: dict, env: dict) -> dict | None:
     query = urllib.parse.quote(f"project:{core['project']} branch:{core['branch']} status:abandoned owner:self "
                                f"-age:{LAPSED_DAYS}d")
     try:
+        me = my_account(cfg, env)
         lapsed = [c for c in gerrit_get(cfg, env, f"changes/?n=25&{CHANGE_OPTIONS}&q={query}") or []
-                  if changelog.can_return(c, reviewer_cfg)]
+                  if changelog.can_return(c, reviewer_cfg) and safe_to_run(c, me)]
     except (OSError, ValueError):
         return None
     if not lapsed:
         return None
-    now_open, me = open_changes(cfg, env), my_account(cfg, env)
+    now_open = open_changes(cfg, env)
     mine = [c for c in now_open if changelog.is_claim(c) and changelog.item_of(c)
             and (c.get("owner") or {}).get("_account_id") == me]
     if len(mine) >= int(changelog.settings(reviewer_cfg)["per_writer"]):
@@ -574,8 +601,19 @@ def up_to_date_note(branch: str, conflicts: list[str], resolved: bool) -> str:
                    "instead of submit, saying why.")
 
 
-def review_feedback(cfg: dict, env: dict, change: dict, files: list[str]) -> str:
-    """What the reviewers said about the change's latest patch set, for the agent."""
+def heeded(author: dict | None, change: dict, me: int, reviewer_cfg: dict) -> bool:
+    """Whether what `author` wrote on the change reaches the agent: only the change's owner, you, and the
+    reviewer servers' accounts ([gerrit] reviewer_accounts in Reviewer/reviewer.toml). Anyone can comment
+    on a change, and the agent would read what they wrote as directions."""
+    author = author or {}
+    owner = (change.get("owner") or {}).get("_account_id")
+    accounts = reviewer_cfg.get("gerrit", {}).get("reviewer_accounts", [])
+    return (author.get("_account_id") is not None and author["_account_id"] in (me, owner)) \
+        or (author.get("username") is not None and author["username"] in accounts)
+
+
+def review_feedback(cfg: dict, env: dict, change: dict, files: list[str], me: int, reviewer_cfg: dict) -> str:
+    """What the reviewers (and the change's owner, or you) said about its latest patch set, for the agent."""
     revision = change["revisions"][change["current_revision"]]
     patch_set = revision["_number"]
     parts = [f"Change {change['_number']}, patch set {patch_set}: {change['subject']}",
@@ -584,13 +622,15 @@ def review_feedback(cfg: dict, env: dict, change: dict, files: list[str]) -> str
     # The reviewer's verdicts and people's comments: not Gerrit's or the log's own notes.
     messages = [m for m in change.get("messages", []) if m.get("_revision_number") == patch_set
                 and (m.get("tag") in (changelog.REVIEWER, changelog.CONFLICT)
-                     or not str(m.get("tag", "")).startswith("autogenerated:"))]
+                     or not str(m.get("tag", "")).startswith("autogenerated:"))
+                and heeded(m.get("author"), change, me, reviewer_cfg)]
     for message in messages:
         author = (message.get("author") or {}).get("username", "someone")
         parts += ["", f"Review by {author}:", message.get("message", "").strip()]
     comments = gerrit_get(cfg, env, f"changes/{change['id']}/comments")
     lines = [f"  {path} line {c.get('line', 0)}: {c.get('message', '').strip()}"
-             for path, items in sorted(comments.items()) for c in items if c.get("patch_set") == patch_set]
+             for path, items in sorted(comments.items()) for c in items
+             if c.get("patch_set") == patch_set and heeded(c.get("author"), change, me, reviewer_cfg)]
     if lines:
         parts += ["", "Comments on particular lines:", *lines]
     return "\n".join(parts)[:40000]
@@ -931,7 +971,7 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
         me = my_account(cfg, env)
         own = (revision.get("owner") or {}).get("_account_id") == me
         changed_before, deleted_before = workspace.changes(base)
-        feedback = review_feedback(cfg, env, revision, changed_before + deleted_before)
+        feedback = review_feedback(cfg, env, revision, changed_before + deleted_before, me, reviewer_cfg)
         if old_base != main_rev:
             feedback += up_to_date_note(core["branch"], conflicts, resolved)
     else:
@@ -1548,8 +1588,7 @@ def doctor(cfg: dict, asked_agent: str | None) -> int:
         token = b64.b64encode(f"{env['GERRIT_USER']}:{password.read_text().strip()}".encode()).decode()
         url = cfg["core"]["url"].rstrip("/") + "/a/accounts/self"
         try:
-            urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": f"Basic {token}"}),
-                                   timeout=30)
+            GERRIT.open(urllib.request.Request(url, headers={"Authorization": f"Basic {token}"}), timeout=30)
             report(True, f"signed in to {cfg['core']['url']} as {env['GERRIT_USER']}")
         except urllib.error.HTTPError as error:
             report(False, f"Gerrit refused {env['GERRIT_USER']} (HTTP {error.code})",

@@ -16,6 +16,10 @@ max_attempts = 3            # give up on a patch set after this many crashed rev
 # activity (no new patch set, vote or comment) for this many days, so the
 # queue shows only live work. Anyone can restore one. 0 turns this off.
 abandon_after_days = 14
+# The reviewer servers' Gerrit accounts (usernames). Only what these post is
+# taken as the reviewers' (Reviewer/app/changelog.py), and a writer passes on
+# to its agent only what these, the change's owner and the writer itself wrote.
+reviewer_accounts = ["reviewer-1"]
 
 # Writers' claims on questions, directions and papers (Reviewer/app/changelog.py):
 # a writer opens a work-in-progress change when it starts on one, and no other

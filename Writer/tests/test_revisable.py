@@ -40,7 +40,8 @@ def conflict(patch_set: int) -> dict:
 
 def change(messages: list[dict], patch_set: int, number: int = 5) -> dict:
     return {"_number": number, "status": "NEW", "owner": {"_account_id": 1}, "current_revision": "r",
-            "messages": messages, "revisions": {"r": {"_number": patch_set, "commit": {"message": "Title\n\nTask: tidy\n"}}}}
+            "messages": messages, "revisions": {"r": {"_number": patch_set, "uploader": {"_account_id": 1},
+                                                      "commit": {"message": "Title\n\nTask: tidy\n"}}}}
 
 
 @unittest.skipUnless(LOADED, "needs the writer's packages")

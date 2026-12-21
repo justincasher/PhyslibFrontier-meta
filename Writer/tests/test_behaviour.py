@@ -57,10 +57,12 @@ def conflict(patch_set: int) -> dict:
 
 
 def change(messages: list[dict], patch_set: int, owner: int = ME, task: str = "Task: clean-up",
-           status: str = "NEW") -> dict:
-    return {"_number": 5, "status": status, "work_in_progress": False, "owner": {"_account_id": owner},
-            "current_revision": f"rev{patch_set}", "messages": messages,
-            "revisions": {f"rev{patch_set}": {"_number": patch_set, "commit": {"message": f"Title\n\n{task}\n"}}}}
+           status: str = "NEW", uploader: int | None = None) -> dict:
+    """A change; its latest patch set uploaded by its owner, unless `uploader` says otherwise."""
+    return {"_number": 5, "id": "PhyslibFrontier~5", "subject": "Title", "status": status, "work_in_progress": False,
+            "owner": {"_account_id": owner}, "current_revision": f"rev{patch_set}", "messages": messages,
+            "revisions": {f"rev{patch_set}": {"_number": patch_set, "uploader": {"_account_id": uploader or owner},
+                                              "commit": {"message": f"Title\n\n{task}\n"}}}}
 
 
 CLAIM_DAY = "2026-01-05"   # long enough ago that any claim deadline has passed
@@ -519,6 +521,93 @@ def others_unchecked(world):
 @steps.step("another writer's change was sent back, after passing the security check")
 def others_checked(world):
     world.changes.append(change([verdict(1, SENT_BACK)], 1, owner=OTHER))
+
+
+@steps.step("my change was sent back before the security check ran")
+def my_unchecked(world):
+    world.changes.append(change([verdict(1, "Verified-1")], 1))
+
+
+@steps.step("my change was sent back before the security check ran, its latest patch set uploaded by someone else")
+def my_unchecked_by_other(world):
+    world.changes.append(change([verdict(1, "Verified-1")], 1, uploader=OTHER))
+
+
+@steps.step("my change was sent back after passing the security check, its latest patch set uploaded by someone else")
+def my_checked_by_other(world):
+    world.changes.append(change([verdict(1, SENT_BACK)], 1, uploader=OTHER))
+
+
+@steps.step("I ask the writer to revise it with --change")
+def ask_for_it(world):
+    try:
+        world.picked, world.refusal = main.first_revisable(world.changes, TASKS, me=ME, number=5), None
+    except SystemExit as stop:
+        world.picked, world.refusal = None, str(stop)
+
+
+@steps.step("it refuses, saying that patch set hasn't passed the security check")
+def refuses_unchecked(world):
+    assert world.picked is None and "hasn't passed the security check" in (world.refusal or ""), world.refusal
+
+
+# ------------------------------------------------------------ whose feedback reaches the agent
+
+REVIEWER_ACCOUNT, STRANGER = 9, 3
+
+
+def sent_back_with_feedback(world, owner: int, writers: dict[str, dict]) -> None:
+    """A sent-back change with a message and a comment on its latest patch set from each of `writers`."""
+    found = change([], 1, owner=owner)
+    world.comments = {"PhyslibFrontier/A.lean": []}
+    for name, account in writers.items():
+        tag = changelog.REVIEWER if name == "the reviewer" else ""
+        found["messages"].append({**message(1, tag, f"Message from {name}.", 1), "author": account})
+        world.comments["PhyslibFrontier/A.lean"].append(
+            {"patch_set": 1, "line": 3, "message": f"Comment from {name}.", "author": account})
+    world.changes.append(found)
+
+
+def reviewer_account() -> dict:
+    return {"_account_id": REVIEWER_ACCOUNT, "username": CONFIG["gerrit"]["reviewer_accounts"][0]}
+
+
+@steps.step("my change was sent back, with feedback from the reviewer, from me and from a stranger")
+def mine_with_feedback(world):
+    sent_back_with_feedback(world, ME, {"the reviewer": reviewer_account(), "me": {"_account_id": ME, "username": "me"},
+                                        "a stranger": {"_account_id": STRANGER, "username": "stranger"}})
+
+
+@steps.step("someone else's change was sent back, with feedback from the reviewer, from its owner and from a stranger")
+def theirs_with_feedback(world):
+    sent_back_with_feedback(world, OTHER, {"the reviewer": reviewer_account(),
+                                           "its owner": {"_account_id": OTHER, "username": "owner"},
+                                           "a stranger": {"_account_id": STRANGER, "username": "stranger"}})
+
+
+@steps.step("the writer gathers the feedback for the agent")
+def gathers_feedback(world):
+    with mock.patch.object(main, "gerrit_get", lambda cfg, env, path: world.comments):
+        world.feedback = main.review_feedback({}, {}, world.changes[-1], ["PhyslibFrontier/A.lean"], ME, CONFIG)
+
+
+def reads_from(world, name: str) -> bool:
+    return f"Message from {name}." in world.feedback and f"Comment from {name}." in world.feedback
+
+
+@steps.step("the agent reads the reviewer's feedback and mine")
+def reads_mine(world):
+    assert reads_from(world, "the reviewer") and reads_from(world, "me"), world.feedback
+
+
+@steps.step("the agent reads the reviewer's feedback and its owner's")
+def reads_owners(world):
+    assert reads_from(world, "the reviewer") and reads_from(world, "its owner"), world.feedback
+
+
+@steps.step("not the stranger's")
+def not_strangers(world):
+    assert "from a stranger" not in world.feedback, world.feedback
 
 
 # ------------------------------------------------------------ working on one question with --loop
