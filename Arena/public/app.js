@@ -2232,6 +2232,10 @@ async function start() {
   $("#account").hidden = !user;
   $("#add-reviewer-key").hidden = !user && !state.sign_in;   // a read-only Arena has no Profile page
   $("#sign-out").hidden = !state.sign_in;
+  $("#sign-out").onclick = async () => {
+    try { await api("/auth/github/logout", {}); } catch (error) { notice(error.message); return; }
+    location.href = "/";
+  };
   $("#profile-login").textContent = user ? `@${user.login}` : "";
   for (const node of document.querySelectorAll("[data-my-login]")) node.textContent = user ? user.login : "you";
   for (const node of document.querySelectorAll("[data-signed-in]")) node.hidden = !user;

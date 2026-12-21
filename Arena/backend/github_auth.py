@@ -42,6 +42,13 @@ CREATE TABLE IF NOT EXISTS github_sessions (
     expires_at INTEGER NOT NULL
 );
 DROP TABLE IF EXISTS github_issue_tokens;
+-- Everything here is keyed by GitHub login (votes, keys, maintainers), and GitHub lets people change
+-- their login. So a login is bound to the GitHub account (its numeric id) that first signed in with it:
+-- someone who later registers a login another account gave up can't sign in as them.
+CREATE TABLE IF NOT EXISTS github_logins (
+    login TEXT PRIMARY KEY COLLATE NOCASE,
+    github_id TEXT NOT NULL
+);
 '''
 
 
@@ -193,6 +200,11 @@ class GithubAuth:
         token = secrets.token_urlsafe(32)
         previous = cookie_token(cookie_header, SESSION_COOKIE)
         with closing(self._connect()) as conn, conn:
+            bound = conn.execute('SELECT github_id FROM github_logins WHERE login = ?', (user.login,)).fetchone()
+            if bound and bound['github_id'] != user.id:
+                raise AuthError(f'The GitHub login {user.login} belonged to a different GitHub account when it was '
+                                'first used here. Ask a maintainer to look at it.')
+            conn.execute('INSERT OR IGNORE INTO github_logins VALUES (?, ?)', (user.login, user.id))
             conn.execute('DELETE FROM github_sessions WHERE expires_at <= ?', (now,))
             if previous:
                 conn.execute('DELETE FROM github_sessions WHERE token_hash = ?', (digest(previous),))
@@ -214,6 +226,7 @@ class GithubAuth:
         """End every session of `login`, on every device (deleting their account); clears this cookie."""
         with closing(self._connect()) as conn, conn:
             conn.execute('DELETE FROM github_sessions WHERE login = ?', (login,))
+            conn.execute('DELETE FROM github_logins WHERE login = ?', (login,))
         return self._cookie(SESSION_COOKIE, '', 0)
 
     def logout(self, cookie_header: str | None) -> str:

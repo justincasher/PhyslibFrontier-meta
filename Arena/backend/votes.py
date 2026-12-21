@@ -46,6 +46,7 @@ FOLDERS = ("classical mechanics", "electromagnetism", "relativity", "quantum mec
            "cosmology", "classical field theory")
 
 COMMENT_LIMIT = 2000
+COMMENTS_PER_HOUR = 20      # each person's comments, across all entries
 
 # Every table that names an entry by its item string, "<kind>/<id>".
 ITEM_TABLES = ("votes", "comments", "folders")
@@ -101,6 +102,10 @@ class Votes:
             raise ValueError(f"A comment can be at most {COMMENT_LIMIT} characters.")
         row = {"id": secrets.token_hex(8), "item": item, "author": author, "text": text, "created_at": self.clock()}
         with closing(self._connect()) as conn, conn:
+            recent = conn.execute("SELECT COUNT(*) FROM comments WHERE author = ? AND created_at > ?",
+                                  (author, row["created_at"] - 3600)).fetchone()[0]
+            if recent >= COMMENTS_PER_HOUR:
+                raise ValueError(f"You can post at most {COMMENTS_PER_HOUR} comments an hour. Try again later.")
             conn.execute("INSERT INTO comments VALUES (:id, :item, :author, :text, :created_at)", row)
         return row
 

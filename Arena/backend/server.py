@@ -178,8 +178,8 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
                 except AuthError as error:
                     return self.send(HTTPStatus.BAD_REQUEST, str(error).encode(), "text/plain; charset=utf-8",
                                      ("Set-Cookie", auth.clear_flow_cookie()))
-            if path == "/auth/github/logout" and auth:
-                return self.redirect("/", ("Set-Cookie", auth.logout(self.headers.get("Cookie"))))
+            if path == "/auth/github/logout":
+                return self.redirect("/")   # signing out is a POST (below), so a link elsewhere can't do it
 
             user = self.user()
             maintainer = bool(user and user.login in maintainers)
@@ -277,6 +277,9 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
                 return self.json(HTTPStatus.FORBIDDEN, {"error": "Submissions are closed on this Arena."})
             if public_origin and self.headers.get("Origin") != public_origin:
                 return self.json(HTTPStatus.FORBIDDEN, {"error": "Requests must come from the Arena's own pages."})
+            if path == "/auth/github/logout":
+                cookie = auth.logout(self.headers.get("Cookie")) if auth else None
+                return self.json(HTTPStatus.OK, {"signed_out": True}, *([("Set-Cookie", cookie)] if cookie else []))
             user = self.user()
             if not user:
                 return self.json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in with GitHub first."})
