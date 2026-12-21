@@ -910,7 +910,9 @@ class Reviewer:
         try:
             if not self._builds_on_main(change):
                 return
-        except INFRA_ERRORS as error:
+        except Exception as error:  # noqa: BLE001 - one change mustn't stop the server; tried again next poll
+            if not isinstance(error, INFRA_ERRORS):
+                traceback.print_exc()
             log(f"Couldn't check change {change['_number']} on the latest `{self.cfg['gerrit']['branch']}`: {error}. "
                 "Tried again on the next poll.")
             return
@@ -939,6 +941,10 @@ class Reviewer:
         tip = self.repo.tip()
         if self.repo.base(rev) == tip:
             return True   # reviewed as it would merge
+        task_ids = TASK_LINE.findall(self.repo.git("log", "-1", "--format=%B", rev).decode(errors="replace"))
+        task = self.tasks.get(task_ids[-1]) if task_ids else None
+        if task and task.get("made_by") == "arena":
+            return True   # a goal's Markdown or JSON from PhyslibArena: nothing in it is built
         tested = self.state.data.setdefault("merge_tested", {})
         if (tested.get(rev) or {}).get("tip") == tip:
             return tested[rev]["passed"]

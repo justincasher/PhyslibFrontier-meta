@@ -414,6 +414,7 @@ def merging(world, info):
                                     base=lambda rev: "main", merged=lambda rev, text: "merged",
                                     **{"git.return_value": b"Title\n\nTask: question\nQuestion: q\n"})
     world.reviewer.state = mock.Mock(data={"dependencies": ["deps"], "main_build": {"commit": "main", "key": "deps"}})
+    world.reviewer.tasks = TASKS
     world.reviewer.refresh_main_build = lambda download=False: None
     world.reviewer.sandbox = mock.Mock(**{"dependencies.return_value": ("volume", None)})
     world.reviewer.sandbox.ci.side_effect = lambda volume, logs, main_build=False: world.ci_steps
