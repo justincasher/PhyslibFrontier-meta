@@ -20,7 +20,6 @@ supported, so the work never goes to API billing). Settings: [agents.codex] in w
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import re
@@ -31,12 +30,12 @@ from functools import cache
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from agents.base import AgentError, ReviewUnavailable, ToolSpec, UsageLimit
+from agents.base import AgentError, ReviewUnavailable, ToolSpec, UsageLimit, pdf_text
 from agents.claude_code import _usage_limit
 from agents.mcp_server import ToolServer
 
 NAME = "codex"
-READS_PDF = True        # it reads the paper with a read_paper tool (pypdf)
+READS_PDF = True        # it reads the paper with a read_paper tool (its text, from base.pdf_text)
 STATE = Path(__file__).resolve().parents[2] / ".data" / "state"     # Writer/.data/state
 
 # The only tools Codex may offer: the writer's (over MCP) and web search when writing, and
@@ -280,9 +279,11 @@ def problem(cfg: dict) -> str | None:
 
 def _paper_tool(document):
     from anthropic import beta_tool
-    from pypdf import PdfReader
 
-    pdf = PdfReader(io.BytesIO(document[1]))
+    text = pdf_text(document[1])
+    pages = text.split("\f") if text else []
+    if pages and not pages[-1].strip():
+        pages.pop()   # pdftotext ends each page, the last one too, with a form feed
 
     @beta_tool
     def read_paper(page: int) -> str:
@@ -291,9 +292,11 @@ def _paper_tool(document):
         Args:
             page: Page number, starting at 1.
         """
-        if not 1 <= page <= len(pdf.pages):
-            return f"Choose a page from 1 to {len(pdf.pages)}."
-        return f"Page {page} of {len(pdf.pages)}\n" + pdf.pages[page - 1].extract_text()
+        if not pages:
+            return "The paper's PDF couldn't be turned into text here; read it from arxiv.org with web search."
+        if not 1 <= page <= len(pages):
+            return f"Choose a page from 1 to {len(pages)}."
+        return f"Page {page} of {len(pages)}\n" + pages[page - 1]
 
     return read_paper
 

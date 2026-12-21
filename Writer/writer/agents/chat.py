@@ -158,8 +158,8 @@ def _kickoff(note: str, document: tuple[str, bytes] | None) -> str:
             kickoff += (f"\n\nThe paper, {title}, as text extracted from its PDF:\n\n<paper_text>\n"
                         f"{text[:PAPER_LIMIT]}\n</paper_text>")
         else:
-            kickoff += (f"\n\nThe paper is {title}. Its PDF couldn't be turned into text here (install poppler's "
-                        "pdftotext to have it), so read it with fetch_url from arxiv.org.")
+            kickoff += (f"\n\nThe paper is {title}. Its PDF couldn't be turned into text here, so read it with "
+                        "fetch_url from arxiv.org (its HTML version, or its abstract page).")
     if note:
         kickoff += f"\n\nA note from the person running you:\n{note}"
     return kickoff
