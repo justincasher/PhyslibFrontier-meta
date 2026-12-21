@@ -6,6 +6,9 @@ services:
     build: app
     restart: unless-stopped
     init: true
+    # On `docker compose up` (an update) or `stop`, the reviewer is asked to stop (SIGTERM) and
+    # finishes the review under way first; only after this long is it killed. server/setup waits.
+    stop_grace_period: 45m
     environment:
       GERRIT_URL: ${GERRIT_URL_FROM_CONTAINER:?}
       GERRIT_USER: ${GERRIT_USER:?}

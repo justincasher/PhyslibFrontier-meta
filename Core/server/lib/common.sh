@@ -196,8 +196,9 @@ Type=oneshot
 User=$(id -un)
 WorkingDirectory=$REPO_DIR
 ExecStart=$SERVER_DIR/update
-# A Gerrit upgrade can take a while.
-TimeoutStartSec=45min
+# A Gerrit upgrade can take a while, and an update waits for the reviewer to
+# finish the review under way (up to its 45-minute stop_grace_period).
+TimeoutStartSec=2h
 EOF
   $sudo tee "/etc/systemd/system/$UNIT.timer" >/dev/null <<EOF
 [Unit]

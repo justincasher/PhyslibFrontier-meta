@@ -256,7 +256,8 @@ PREVIOUS="$(cat "$DEPLOYED_FILE" 2>/dev/null || true)"
 RUNNING="$("${COMPOSE[@]}" ps -q reviewer 2>/dev/null || true)"
 if [ "$FROM_UPDATE" = yes ] && [ -n "$PREVIOUS" ] && [ -n "$RUNNING" ] \
    && git -C "$REPO_DIR" cat-file -e "$PREVIOUS^{commit}" 2>/dev/null \
-   && git -C "$REPO_DIR" diff --quiet "$PREVIOUS" "$NOW" -- Reviewer Writer/tasks.toml; then
+   && git -C "$REPO_DIR" diff --quiet "$PREVIOUS" "$NOW" -- Reviewer Writer/tasks.toml \
+        ':(exclude)Reviewer/tests' ':(exclude)Reviewer/README.md' ':(exclude)Reviewer/server/README.md'; then
   say "Nothing the reviewer uses changed; it keeps running"
   printf '%s\n' "$NOW" > "$DEPLOYED_FILE"
   record_update ok "deployed (no reviewer changes)" deployed
@@ -268,6 +269,11 @@ say "Building the sandbox and the reviewer"
 "${COMPOSE[@]}" build reviewer
 
 say "Starting the reviewer"
+# Replacing a running reviewer waits for it to finish the review under way (stop_grace_period in
+# compose.yaml, up to 45 minutes): the new one starts once it has.
+if [ -n "$RUNNING" ]; then
+  echo "Waiting for the running reviewer to finish its current review (up to 45 minutes)."
+fi
 "${COMPOSE[@]}" up -d --force-recreate reviewer
 printf '%s\n' "$NOW" > "$DEPLOYED_FILE"
 record_update ok "deployed" deployed

@@ -44,6 +44,7 @@ import fnmatch
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tarfile
@@ -276,6 +277,18 @@ def log(message: str) -> None:
     print(f"[reviewer] {message}", flush=True)
 
 
+# Set when Docker asks the reviewer to stop (SIGTERM, as an update restarts it): it finishes the
+# review or submission under way, then exits, rather than cutting it short. compose.yaml gives it
+# `stop_grace_period` for that; after it Docker kills it, and the review is done again from the start.
+STOP = {"asked": False}
+
+
+def ask_to_stop(signum, frame) -> None:
+    if not STOP["asked"]:
+        log("Asked to stop: finishing the work under way first, then stopping.")
+    STOP["asked"] = True
+
+
 def secret(name: str) -> str:
     return Path(f"/run/secrets/{name}").read_text().strip()
 
@@ -343,13 +356,16 @@ class Reviewer:
         handbooks.refresh_physlib(self.cfg["code_review"], HANDBOOK, log)
         self.keys.ensure_identity()
         gerrit_cfg = self.cfg["gerrit"]
-        while True:
+        signal.signal(signal.SIGTERM, ask_to_stop)
+        while not STOP["asked"]:
             try:
                 self.abandon_stale()
                 self.keep_claims()
                 self.submit_approved()
                 reviewed = False
                 for change in self.gerrit.open_changes(gerrit_cfg["project"], gerrit_cfg["branch"]):
+                    if STOP["asked"]:
+                        break
                     self.recheck(change)
                     rev = change["current_revision"]
                     if rev not in self.state.data["reviewed"] and not self._retry_later(rev):
@@ -357,11 +373,15 @@ class Reviewer:
                             continue   # another change may have its author's own key
                         self.review_with_retries(change)
                         reviewed = True
-                if not reviewed:
+                if not reviewed and not STOP["asked"]:
                     self.refresh_main_build()   # while there is nothing to review
             except GerritError as error:
                 log(f"Couldn't reach Gerrit: {error}")
-            time.sleep(gerrit_cfg["poll_seconds"])
+            for _ in range(int(gerrit_cfg["poll_seconds"])):
+                if STOP["asked"]:
+                    break
+                time.sleep(1)
+        log("Stopped.")
 
     def refresh_main_build(self, download: bool = False) -> None:
         """Build the target branch when it has moved on, and keep its build output, so changes' builds start
@@ -463,6 +483,8 @@ class Reviewer:
         gerrit_cfg = self.cfg["gerrit"]
         for change in self.gerrit.query(f"status:open project:{gerrit_cfg['project']} branch:{gerrit_cfg['branch']} "
                                         "is:submittable -is:wip", ("CURRENT_REVISION",)):
+            if STOP["asked"]:
+                return
             self._submit(change)
 
     def open_claims(self) -> list[dict]:

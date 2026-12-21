@@ -298,6 +298,19 @@ Feature: What the reviewer does
       When the reviewer looks at the change
       Then the patch set isn't reviewed again
 
+  Rule: An update doesn't cut a review short
+
+    An update restarts the reviewer by asking it to stop. It finishes the review under way, starts
+    no other, and then stops; Docker waits up to 45 minutes for it (compose.yaml), and the update
+    waits with it.
+
+    Scenario: Asked to stop during a review, the reviewer finishes it and then stops
+      Given two changes waiting for review
+      And the reviewer is asked to stop during the first one's review
+      When the reviewer runs
+      Then it finishes reviewing the first change
+      And it stops without starting on the second
+
   Rule: Reviewer keys
 
     Scenario: A failing key is reported, and the review goes on with another of the same provider

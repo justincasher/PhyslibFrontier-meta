@@ -693,6 +693,50 @@ def not_again(world):
     assert world.rechecked == 0, world.rechecked
 
 
+# ------------------------------------------------------------ stopping
+
+@steps.step("two changes waiting for review")
+def two_waiting(world):
+    first, second = change([], 1), change([], 1)
+    second["_number"], second["current_revision"] = 80, "def"
+    world.waiting, world.finished = [first, second], []
+
+
+@steps.step("the reviewer is asked to stop during the first one's review")
+def stop_during_first(world):
+    def review(c):
+        main.ask_to_stop(main.signal.SIGTERM, None)   # as Docker does, while the review runs
+        world.finished.append(c["_number"])
+    world.review = review
+
+
+@steps.step("the reviewer runs")
+def runs(world):
+    r = reviewer(world)
+    r.state = mock.Mock(data={"reviewed": {}, "attempts": {}, "rechecks": []})
+    r.gerrit = mock.Mock(**{"get.return_value": {"_account_id": ME, "username": "reviewer-1"},
+                            "open_changes.return_value": world.waiting})
+    r.sandbox, r.keys = mock.Mock(runtime="runsc"), mock.Mock()
+    r.abandon_stale = r.keep_claims = r.submit_approved = r.refresh_main_build = lambda *a, **k: None
+    r.recheck, r.choose_key, r.review_with_retries = (lambda c: None), (lambda c: True), world.review
+    main.STOP["asked"] = False
+    try:
+        with mock.patch.object(main.handbooks, "refresh_physlib"), mock.patch.object(main.signal, "signal"):
+            r.run_forever()
+    finally:
+        main.STOP["asked"] = False
+
+
+@steps.step("it finishes reviewing the first change")
+def finished_first(world):
+    assert world.finished[:1] == [79], world.finished
+
+
+@steps.step("it stops without starting on the second")
+def not_second(world):
+    assert world.finished == [79], world.finished
+
+
 # ------------------------------------------------------------ reviewer keys
 
 class FakeKeys:
