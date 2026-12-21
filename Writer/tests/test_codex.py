@@ -18,15 +18,18 @@ from unittest.mock import Mock, patch
 WRITER = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WRITER / "writer"))
 
-import local_review
-from agents import claude_code
-from agents import codex as codex_cli
-from agent import Context, make_tools
-from workspace import Workspace
+try:
+    import local_review
+    from agents import claude_code
+    from agents import codex as codex_cli
+    from agent import Context, make_tools
+    from workspace import Workspace
 
-# main's POSIX workspace lock is never called by the selection tests.
-with patch.dict(sys.modules, {"fcntl": Mock()} if os.name == "nt" else {}):
-    import main
+    # main's POSIX workspace lock is never called by the selection tests.
+    with patch.dict(sys.modules, {"fcntl": Mock()} if os.name == "nt" else {}):
+        import main
+except ImportError as error:   # the writer's packages aren't installed here
+    raise unittest.SkipTest(f"needs the writer's packages ({error})") from None
 
 
 class CodexTests(unittest.TestCase):

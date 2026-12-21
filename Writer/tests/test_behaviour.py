@@ -6,6 +6,8 @@ real, in a temporary folder. No agent runs.
 Run from Writer/: python3 -m unittest discover -s tests
 """
 
+from __future__ import annotations   # the annotations name the writer's classes, which may not be importable
+
 import random
 import subprocess
 import sys
