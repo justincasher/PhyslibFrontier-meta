@@ -108,7 +108,7 @@ Secrets are never put in container environment variables (where `docker inspect`
 `./setup` installs a nightly timer, `physlib-core-backup`, that runs [`backup`](backup) at about 03:30:
 
 - **What:** a git bundle of every repository on the Core, which covers the project, its whole review history (Gerrit keeps it in git, NoteDb), and `All-Users` and `All-Projects` (accounts and settings), plus `etc.tgz`, Gerrit's site settings with `secure.config`. Gerrit keeps running.
-- **Where:** `Core/server/backups/nightly-<time>/`, the newest 14 kept. Set `BACKUP_REMOTE` in `.env` (for example a Hetzner Storage Box, `u123456@u123456.your-storagebox.de:physlib-core-backups`) and each backup is also copied there with rsync over SSH, using this user's SSH key. Until it is set, the status page warns that backups are only on this disk.
+- **Where:** `Core/server/backups/nightly-<time>/`, the newest 14 kept. Set `BACKUP_REMOTE` in `.env` (for example a Hetzner Storage Box, `u123456@u123456.your-storagebox.de:physlib-core-backups`) and each backup is also copied there with rsync over SSH, using this user's SSH key. Until it is set, the status page shows the off-site copy as off.
 - **Check:** the status page's *Backups* line says when the last one ran and whether it failed. Logs: `journalctl -u physlib-core-backup`. Run one now: `./Core/server/backup`.
 - **Restore:** stop Gerrit, then for each bundle `git clone --mirror <name>.bundle` into a fresh `physlib-core_git` volume at the repository's path (the bundle's name is the path with `/` as `_`), unpack `etc.tgz` into `physlib-core_etc`, and start it again with `./setup`, which reindexes.
 

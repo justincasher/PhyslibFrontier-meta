@@ -214,8 +214,8 @@ def check_backup(read) -> dict:
         return {"state": WARN, "summary": f"The last backup, {ago(when)}, failed: {record.get('message', 'unknown error')}"}
     if now() - when > BACKUP_STALE:
         return {"state": WARN, "summary": f"The last backup was {ago(when)}; the nightly timer may have stopped"}
-    if record.get("offsite") != "yes":
-        return {"state": WARN, "summary": f"Backed up {ago(when)}, but only on this server's disk (set BACKUP_REMOTE)"}
+    if record.get("offsite") != "yes":   # off, like mirroring when it isn't set up: shown, but not unhealthy
+        return {"state": OFF, "summary": f"Backed up {ago(when)}, only on this server's disk: no off-site copy (set BACKUP_REMOTE)"}
     return {"state": OK, "summary": f"Backed up {ago(when)}: {record.get('message', '')}"}
 
 
@@ -444,9 +444,14 @@ def loop() -> None:
         time.sleep(INTERVAL)
 
 
+# Shown on the page, but not outages: an uptime monitor on /status/health shouldn't page anyone for them.
+NOT_HEALTH = {"Needs a person"}
+
+
 def healthy() -> bool:
     with LOCK:
-        return bool(STATE["checks"]) and all(c["state"] in (OK, OFF) for c in STATE["checks"].values())
+        return bool(STATE["checks"]) and all(c["state"] in (OK, OFF) for name, c in STATE["checks"].items()
+                                             if name not in NOT_HEALTH)
 
 
 # --- Page ------------------------------------------------------------------------------

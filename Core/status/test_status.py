@@ -91,6 +91,19 @@ class BackupCheckTest(unittest.TestCase):
     def test_a_recent_off_site_backup_is_ok(self):
         self.assertEqual(status.check_backup(self.record(5))["state"], status.OK)
 
-    def test_a_failed_old_missing_or_local_only_backup_warns(self):
-        for read in (self.record(5, result="failed"), self.record(40), self.record(5, offsite=""), lambda: None):
+    def test_a_failed_old_or_missing_backup_warns(self):
+        for read in (self.record(5, result="failed"), self.record(40), lambda: None):
             self.assertEqual(status.check_backup(read)["state"], status.WARN)
+
+    def test_a_backup_only_on_this_disk_is_shown_as_off(self):
+        self.assertEqual(status.check_backup(self.record(5, offsite=""))["state"], status.OFF)
+
+    def test_a_change_that_needs_a_person_is_not_an_outage(self):
+        with status.LOCK:
+            saved = dict(status.STATE)
+            status.STATE["checks"] = {"Gerrit": {"state": status.OK}, "Needs a person": {"state": status.WARN}}
+        try:
+            self.assertTrue(status.healthy())
+        finally:
+            with status.LOCK:
+                status.STATE.clear(); status.STATE.update(saved)
