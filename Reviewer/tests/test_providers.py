@@ -208,7 +208,9 @@ class OneProviderPerChange(unittest.TestCase):
         reviewer._finish({"_number": 7}, "abc", {"Security-Check": 1}, "Security check: passed.", {})
         reviewer.ai = mock.Mock(answered=False, provider="openai")
         reviewer._finish({"_number": 7}, "abc", {}, "CI: failed.", {})
-        self.assertEqual(posted, ["Security check: passed.\n\nAI reviewer: gpt-6.2-sol (OpenAI)", "CI: failed."])
+        rules = main.rules_line()
+        self.assertEqual(posted, [f"Security check: passed.\n\n{rules}\nAI reviewer: gpt-6.2-sol (OpenAI)",
+                                  f"CI: failed.\n\n{rules}"])
         self.assertEqual(reviewer.reviewed_by.__func__(self.reviewer([self.message(self.ME, posted[0])]),
                                                        {"_number": 7}), "openai")   # and it is read back
 

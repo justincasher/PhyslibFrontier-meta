@@ -371,6 +371,25 @@ Feature: What the reviewer does
       When the reviewer posts its verdict
       Then the verdict ends by naming the model
 
+  Rule: A verdict can be reproduced, and a block explained, from what the reviewer keeps
+
+    Every verdict names the PhyslibFrontier-meta commit the reviewer ran (its prompts, handbooks, CI
+    scripts and settings). The reviewer keeps one record per reviewed patch set on its server, in
+    /data/reviews: the security check's decision and reason, each handbook page's score, the model
+    and how long each stage took. A block's reason is never posted.
+
+    Scenario: Every verdict names the rules it was reviewed by
+      Given a review in which the model answered
+      And the reviewer runs PhyslibFrontier-meta at commit "0123456789abcdef0123"
+      When the reviewer posts its verdict
+      Then the verdict says "Rules: PhyslibFrontier-meta@0123456789ab", just before naming the model
+
+    Scenario: The reason for a block is kept on the server, not posted
+      Given a review whose security check blocked the change, saying "it reads the reviewer's secrets"
+      When the reviewer posts its verdict
+      Then the review's record on the server holds that reason
+      And the verdict doesn't
+
   Rule: Static security checks, before anything is built
 
     Deterministic checks on the change's text, run before the AI security check and the build: no

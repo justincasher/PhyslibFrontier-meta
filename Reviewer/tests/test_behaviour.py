@@ -947,7 +947,40 @@ def model_answered(world):
 
 @steps.step("the reviewer posts its verdict")
 def posts(world):
-    world.reviewer._finish({"_number": 79}, "abc", {"Security-Check": 1}, "Security check: passed.", {})
+    with mock.patch.dict(main.os.environ, getattr(world, "env", {})), \
+            mock.patch.object(main, "REVIEWS", getattr(world, "records", Path("/nonexistent"))):
+        world.reviewer._finish({"_number": 79}, "abc", {"Security-Check": 1}, "Security check: passed.", {})
+
+
+@steps.step('the reviewer runs PhyslibFrontier-meta at commit "{commit}"')
+def meta_commit(world, commit):
+    world.env = {"META_COMMIT": commit}
+
+
+@steps.step('the verdict says "{line}", just before naming the model')
+def says_rules(world, line):
+    lines = world.posted[0].splitlines()
+    assert lines[-2] == line and lines[-1].startswith("AI reviewer: "), lines
+
+
+@steps.step('a review whose security check blocked the change, saying "{reason}"')
+def blocked_review(world, reason):
+    model_answered(world)
+    world.records = Path(__import__("tempfile").mkdtemp())
+    world.reviewer.record = {"change": 79, "patch_set": 1, "seconds": {},
+                             "security": {"decision": "block", "reason": reason}}
+    world.reason = reason
+
+
+@steps.step("the review's record on the server holds that reason")
+def record_holds(world):
+    record = __import__("json").loads((world.records / "79-1.json").read_text())
+    assert record["security"]["reason"] == world.reason and record["model"] == CFG["ai"]["model"], record
+
+
+@steps.step("the verdict doesn't")
+def verdict_doesnt(world):
+    assert world.reason not in world.posted[0], world.posted
 
 
 @steps.step("the verdict ends by naming the model")

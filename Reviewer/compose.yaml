@@ -13,6 +13,7 @@ services:
       SANDBOX_RUNTIME: ${SANDBOX_RUNTIME:?}
       VOLUME_PREFIX: ${COMPOSE_PROJECT_NAME:?}
       HOST_CI_SCRIPTS: ${HOST_CI_SCRIPTS:?}   # the host's path to CI-scripts, for the sandbox to mount
+      META_COMMIT: ${META_COMMIT:-}   # the checkout's commit, named on every verdict ("Rules: ...")
     # Secrets are mounted as files in /run/secrets, only into this container.
     # (No API key: the reviewer uses only reviewer keys from PhyslibArena, decrypted in app/keyholder.py.)
     secrets:

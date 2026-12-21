@@ -249,6 +249,9 @@ COMPOSE=(docker compose --project-directory "$REVIEWER_DIR" -f "$REVIEWER_DIR/co
 # something it uses, so a commit elsewhere doesn't interrupt a long build.
 DEPLOYED_FILE="$STATE_DIR/deployed-commit"
 NOW="$(git -C "$REPO_DIR" rev-parse HEAD)"
+# Named on every verdict, so a review can be reproduced. A commit that changes nothing the reviewer uses
+# leaves it running with the commit before, whose rules are the same.
+export META_COMMIT="$NOW"
 PREVIOUS="$(cat "$DEPLOYED_FILE" 2>/dev/null || true)"
 RUNNING="$("${COMPOSE[@]}" ps -q reviewer 2>/dev/null || true)"
 if [ "$FROM_UPDATE" = yes ] && [ -n "$PREVIOUS" ] && [ -n "$RUNNING" ] \

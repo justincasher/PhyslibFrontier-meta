@@ -64,6 +64,10 @@ from sandbox import (CHECKOUT, DependencyError, InfraError, Repo, Sandbox, check
 CONFIG = Path("/reviewer/reviewer.toml")
 STATE = Path("/data/state.json")
 LOGS = Path("/data/logs")
+# One JSON record per reviewed patch set, <change>-<patch set>.json: what the security check decided
+# and why, each handbook page's score, the model, the rules' commit and how long each stage took. Kept
+# only on the server, like the logs: a block's reason is never posted.
+REVIEWS = Path("/data/reviews")
 # How the startup log names the sandbox's Docker runtime (SANDBOX_RUNTIME, chosen by server/setup).
 SANDBOX_RUNTIMES = {"runsc-kvm": "gVisor on KVM (runsc-kvm)", "runsc": "gVisor (runsc)",
                     "runc": "plain Docker (runc), no gVisor: for local trials only"}
@@ -248,6 +252,13 @@ def evidence_question(task: dict | None, changed: list[str]) -> tuple[str | None
         return None, ("A change may clean up one question's evidence at a time, but this one changes the files of "
                       + ", ".join(f"`{question}`" for question in questions[:10]) + ".")
     return (questions[0] if questions else None), None
+
+
+def rules_line() -> str:
+    """Which PhyslibFrontier-meta commit the reviewer runs (its prompts, handbooks, CI scripts and
+    settings), for a verdict, so it can be reproduced. setup passes it in as META_COMMIT."""
+    commit = os.environ.get("META_COMMIT", "").strip()
+    return f"Rules: PhyslibFrontier-meta@{commit[:12] if commit else 'unknown'}"
 
 
 def ci_failure(failed_steps: list) -> str:
@@ -611,6 +622,7 @@ class Reviewer:
         fault and gets `max_infra_attempts`; a crash, `max_attempts`. After those the reviewer says it
         couldn't finish, with no vote, and a person can ask for another review (recheck)."""
         rev = change["current_revision"]
+        self.record = None   # review() starts it
         try:
             self.review(change)
         except NoKey as why:
@@ -637,7 +649,8 @@ class Reviewer:
                         f"reviewer's side, not the change's; it tried {made} times." if infra else
                         f"The reviewer couldn't finish reviewing this patch set ({why}).")
                 try:
-                    self._post(change, rev, {}, f"{said} A person needs to look at it. {RECHECK_HOW}", {})
+                    self._post(change, rev, {}, f"{said} A person needs to look at it. {RECHECK_HOW}", {}, rules_line())
+                    self._keep_record(votes={}, gave_up=why, attempts=made)
                     self._mark_reviewed(rev, "gave up")
                 except GerritError as failed:
                     log(f"Couldn't say so on change {change['_number']}: {failed}")
@@ -702,6 +715,10 @@ class Reviewer:
         revision = change["revisions"][rev]
         patch_set = revision["_number"]
         log(f"Reviewing change {number}, patch set {patch_set}.")
+        self.record = {"change": number, "patch_set": patch_set, "revision": rev, "uploader": uploader(change),
+                       "started": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+                       "rules": rules_line().split("@", 1)[1], "seconds": {}}
+        self._stage_started = time.monotonic()
         self.note(change, rev, changelog.STARTED, f"Review started on patch set {patch_set}. Next: the security check.")
         log_dir = LOGS / f"{number}-{patch_set}"
         votes = self.cfg["votes"]
@@ -746,13 +763,18 @@ class Reviewer:
                                     paper=None if task and task.get("made_by") == "arena"
                                     else self._paper_text(rev, commit_message))
 
+        self._stage_done("checks")
+
         # 1. Security check, before anything else.
         try:
             security = self.ai.security_review(self.security_prompt, described)
         except ReviewUnavailable as error:
+            self.record["security"] = {"decision": None, "reason": f"unavailable: {error}"}
             self._finish(change, rev, {}, f"Security check: no vote, because {error}. The change hasn't been "
                                           f"built or reviewed further; a person needs to look at it.", {})
             return
+        self._stage_done("security")
+        self.record["security"] = {"decision": security.get("decision"), "reason": security.get("reason")}
         if security["decision"] != "pass":
             log_dir.mkdir(parents=True, exist_ok=True)
             (log_dir / "security.txt").write_text(security["reason"])
@@ -799,6 +821,7 @@ class Reviewer:
             log(f"Downloading the dependencies for change {number} failed (see {log_dir / 'dependencies.log'}).")
             raise InfraError("downloading its dependencies failed")
         self._remember_dependencies(key)
+        self._stage_done("dependencies")
 
         # 3. CI: the first time any of the change's code runs, in the sandbox.
         try:
@@ -812,6 +835,9 @@ class Reviewer:
         # From the target branch's last build, if it has the same dependencies (refresh_main_build).
         steps = self.sandbox.ci(deps_volume, log_dir,
                                 main_build=(self.state.data.get("main_build") or {}).get("key") == key)
+        self._stage_done("ci")
+        self.record["ci"] = {step.name: "timed out" if step.timed_out else "passed" if step.passed else "failed"
+                             for step in steps}
         failed_steps = [step for step in steps if not step.passed]
         if failed_steps:
             message = f"CI: failed {ci_failure(failed_steps)}"
@@ -829,6 +855,7 @@ class Reviewer:
         if code_review is not None:
             labels["Code-Review"] = votes["code_review_approve"] if code_review else votes["code_review_changes"]
         parts.append(message)
+        self._stage_done("code_review")
 
         # 5. Vote, and submit if that was the last vote needed.
         self._finish(change, rev, labels, "\n\n".join(parts), comments)
@@ -1229,6 +1256,9 @@ class Reviewer:
 
         scores = [f"- {handbook} handbook: " + ", ".join(f"{page} {score((handbook, page))}" for page in sorted(pages))
                   for handbook, pages in chosen.items()]
+        if getattr(self, "record", None) is not None:
+            self.record["pages"] = {f"{handbook} / {page}": score((handbook, page))
+                                    for handbook, pages in chosen.items() for page in sorted(pages)}
         comments: dict = {}
         if low:
             lines = [f"Code review: {len(low)} of {total} handbook pages scored below 5. Every page must score 5.",
@@ -1274,16 +1304,40 @@ class Reviewer:
             self.gerrit.post_review(change, rev, {**review, "message": fit(f"{message}\n\n{inline}")})
 
     def _finish(self, change: dict, rev: str, labels: dict, message: str, comments: dict) -> None:
-        trailer = ""
+        trailer = rules_line()
         if self.ai is not None and self.ai.answered:
             model = ai.settings(self.cfg, self.ai.provider).get("model")
             credit = self.ai.credit() if hasattr(self.ai, "credit") else ""
-            trailer = f"AI reviewer: {model} ({ai.PROVIDERS[self.ai.provider]})" + (f", {credit}" if credit else "")
+            # Last, always: reviewed_by reads it from the message's last line.
+            trailer += f"\nAI reviewer: {model} ({ai.PROVIDERS[self.ai.provider]})" + (f", {credit}" if credit else "")
+            self._keep_record(model=model, provider=self.ai.provider)
         if any(value < 0 for value in labels.values()):
             message += self._claim_note(change, labels)
         self._post(change, rev, labels, message, comments, trailer)
         log(f"Voted on change {change['_number']}: {labels or 'no votes'}.")
+        self._keep_record(votes=labels, finished=datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"))
         self._mark_reviewed(rev, labels)
+
+    def _stage_done(self, stage: str) -> None:
+        """How long a stage of the review under way took, for its record."""
+        if getattr(self, "record", None) is not None:
+            now = time.monotonic()
+            self.record["seconds"][stage] = round(now - self._stage_started, 1)
+            self._stage_started = now
+
+    def _keep_record(self, **fields) -> None:
+        """Add to the review's record (REVIEWS) and write it. Never stops a review if it can't be written."""
+        record = getattr(self, "record", None)
+        if record is None:
+            return
+        record.update(fields)
+        try:
+            REVIEWS.mkdir(parents=True, exist_ok=True)
+            path = REVIEWS / f"{record['change']}-{record['patch_set']}.json"
+            path.with_suffix(".tmp").write_text(json.dumps(record, indent=1))
+            path.with_suffix(".tmp").replace(path)
+        except OSError as error:
+            log(f"Couldn't write the record of change {record['change']}'s review: {error}")
 
     def _claim_note(self, change: dict, labels: dict) -> str:
         """For a claimed change sent back: what its writer may do next, and by when."""
