@@ -783,6 +783,23 @@ def static_fails(world, what):
     assert "nothing of it was built" in static_checks.report(world.found)
 
 
+@steps.step('a change whose Lean file contains "{text}", as git holds it')
+def lean_in_git(world, text):
+    path = "PhyslibFrontier/Mechanics/Oscillator.lean"
+    world.repo = mock.Mock(base=lambda rev: "base",
+                           entry=lambda rev, p: ("100644", (ORDINARY_LEAN + text + "\n").encode())
+                           if (rev, p) == ("abc", path) else None)
+    world.files = [path]
+
+
+@steps.step("the reviewer checks it before the AI security check")
+def static_before_ai(world):
+    r = reviewer(world)
+    r.repo = world.repo
+    world.problem = r._static_problem("abc", world.files, "Title\n\nTask: question\nQuestion: q\n", "question")
+    world.found = [world.problem] if world.problem else []
+
+
 @steps.step("the static security checks find nothing")
 def static_passes(world):
     assert world.found == [], world.found

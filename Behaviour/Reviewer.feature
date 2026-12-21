@@ -292,6 +292,11 @@ Feature: What the reviewer does
       When the reviewer runs the static security checks
       Then it fails before anything is built, naming "`require`"
 
+    Scenario: The reviewer runs them on the change as git holds it, before the AI security check
+      Given a change whose Lean file contains "#eval 1 + 1", as git holds it
+      When the reviewer checks it before the AI security check
+      Then it fails before anything is built, naming "`#eval`"
+
     Scenario: The version bump may change a dependency's rev
       Given a change for the task "bump" that changes Physlib's rev in lakefile.toml
       When the reviewer runs the static security checks

@@ -101,5 +101,51 @@ class CiSteps(unittest.TestCase):
         self.assertEqual(len(self.runs), 1)
 
 
+class DependencyFiles(unittest.TestCase):
+    """What is checked before the dependency download, the one step with network access."""
+    DEPS = tomllib.loads((ROOT / "Reviewer" / "reviewer.toml").read_text())["dependencies"]
+    PHYSLIB = "https://github.com/leanprover-community/physlib.git"
+    REV = "7d983883c51c3b2519026b9fff4a1d9d6bc44ad2"
+
+    def files(self, lakefile_extra="", require_rev=REV, manifest=None):
+        lakefile = (f'name = "PhyslibFrontier"\n{lakefile_extra}\n[[require]]\nname = "Physlib"\n'
+                    f'git = "{self.PHYSLIB}"\nrev = "{require_rev}"\n')
+        packages = [{"url": self.PHYSLIB, "type": "git", "rev": self.REV, "inputRev": self.REV, "name": "Physlib",
+                     "inherited": False},
+                    {"url": "https://github.com/leanprover-community/mathlib4", "type": "git", "rev": "a" * 40,
+                     "inputRev": "master", "name": "mathlib", "inherited": True}]
+        manifest = {"version": "1.1.0", "packagesDir": ".lake/packages", "packages": packages, **(manifest or {})}
+        return {"lean-toolchain": "leanprover/lean4:v4.20.0\n", "lakefile.toml": lakefile,
+                "lake-manifest.json": __import__("json").dumps(manifest)}
+
+    def refused(self, files, words):
+        with self.assertRaises(sandbox.DependencyError) as caught:
+            sandbox.check_dependency_files(files, self.DEPS)
+        self.assertIn(words, str(caught.exception))
+
+    def test_matching_files_pass(self):
+        sandbox.check_dependency_files(self.files(), self.DEPS)
+
+    def test_the_lakefile_and_manifest_must_agree(self):
+        self.refused(self.files(require_rev="b" * 40), "isn't the one `lake-manifest.json` was made from")
+        files = self.files()
+        files["lakefile.toml"] = files["lakefile.toml"].replace("physlib.git", "physlib-fork.git")
+        self.refused(files, "different repositories")
+        files = self.files()
+        files["lakefile.toml"] = files["lakefile.toml"].replace('name = "Physlib"', 'name = "Other"')
+        self.refused(files, "has no entry of its own")
+
+    def test_the_manifest_pins_nothing_the_lakefile_doesnt_require(self):
+        files = self.files()
+        manifest = __import__("json").loads(files["lake-manifest.json"])
+        manifest["packages"][1]["inherited"] = False
+        files["lake-manifest.json"] = __import__("json").dumps(manifest)
+        self.refused(files, "doesn't require it")
+
+    def test_packages_stay_where_lake_keeps_them(self):
+        self.refused(self.files(manifest={"packagesDir": "/tmp/x"}), "`packagesDir`")
+        self.refused(self.files(lakefile_extra='packagesDir = "/tmp/x"'), "`packagesDir`")
+
+
 if __name__ == "__main__":
     unittest.main()

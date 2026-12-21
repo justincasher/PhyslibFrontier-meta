@@ -3,7 +3,9 @@
 For each new patch set of an open change it:
 
 0. checks the change only touches files its task allows (Writer/tasks.toml), and
-   at most marks its goal finished (status_problem),
+   at most marks its goal finished (status_problem), then runs the static security
+   checks of CI-scripts/05-static-security on its text, so a patch set they fail
+   never spends a reviewer key,
 1. runs the AI security check, reading the change only as text; if it
    doesn't pass, it stops there, so none of a blocked change's code ever runs,
 2. checks that the toolchain and dependencies come from allowed sources,
@@ -57,7 +59,7 @@ import ai
 from ai import ReviewUnavailable, describe_change
 from gerrit import Gerrit, GerritError
 from sandbox import (CHECKOUT, DependencyError, Repo, Sandbox, check_revisions_upstream, dependency_files,
-                     dependency_key)
+                     dependency_key, static_checks)
 
 CONFIG = Path("/reviewer/reviewer.toml")
 STATE = Path("/data/state.json")
@@ -583,6 +585,8 @@ class Reviewer:
             problem = self._status_problem(rev, changed, task)
         if problem is None:
             problem = self._held_problem(change)
+        if problem is None and not (task and task.get("made_by") == "arena"):
+            problem = self._static_problem(rev, changed, commit_message, task_id)
         if problem:
             self._finish(change, rev, {"Verified": votes["verified_fail"]},
                          f"CI: failed. {problem}\n\nThe change hasn't been built or reviewed further.", {})
@@ -869,6 +873,33 @@ class Reviewer:
         elif not text.startswith("# "):
             return f"`{path}` must start with a `# Title` line."
         return None
+
+    def _static_problem(self, rev: str, changed: list[str], commit_message: str, task_id: str | None) -> str | None:
+        """What the static security checks of `05-static-security` find, as the message to post, or None.
+
+        Run here on the change as git holds it, before the AI security check, so a patch set they
+        would fail never spends a reviewer key (CI runs them again in the sandbox). As in CI, a
+        file's contents before the change are read only for the build files."""
+        checks = static_checks()
+
+        def text(entry: tuple[str, bytes | None] | None) -> str | None:
+            if entry is None or entry[0] not in ("100644", "100755") or entry[1] is None or b"\0" in entry[1]:
+                return None
+            try:
+                return entry[1].decode("utf-8")
+            except UnicodeDecodeError:
+                return None
+        base, files = self.repo.base(rev), []
+        for path in changed:
+            entry = self.repo.entry(rev, path)
+            old = text(self.repo.entry(base, path)) if path in ("lakefile.toml", "lean-toolchain") else None
+            if entry is None:
+                files.append(checks.ChangedFile(path, None, None, old))
+            else:
+                new = text(entry)
+                files.append(checks.ChangedFile(path, entry[0], new, old, binary=new is None))
+        found = checks.problems(files, commit_message, task_id)
+        return checks.report(found) if found else None
 
     def _status_problem(self, rev: str, changed: list[str], task: dict | None) -> str | None:
         """Why the change's goal statuses aren't allowed (status_problem), or None."""
