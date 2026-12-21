@@ -12,14 +12,14 @@ intro = "`physlib-frontier work` makes changes and sees them through review. The
 [[command]]
 command = "work"
 does = "Makes one change and sees it through review: it waits for each review, revises the change when it is sent back, and brings it up to date if it passed but can't merge because `main` moved on."
-stops = "When the change merges or is abandoned. Also when it needs a person (the security check blocked it, or the reviewer couldn't vote), when a revision can't be uploaded, or when your usage limit is reached."
-rules = ["A change that needs work comes before new work", "Limits"]
+stops = "When the change merges or is abandoned. Also when it needs a person (the security check blocked it, or the reviewer couldn't vote), when a revision can't be uploaded, when your usage limit is reached, or when something on your computer fails (Docker, or its disk filling up), which it says."
+rules = ["A change that needs work comes before new work", "Limits", "A problem on this computer stops the round, instead of going to the agent"]
 
 [[command]]
 command = "work --loop"
 does = "Makes changes one after another. Changes of yours that were sent back come before new work. While a change is in review it goes on with other work, holding at most 2 claims at once."
-stops = "Only on Ctrl-C. If your usage limit is reached, it waits until the limit resets. Between rounds it waits 1 minute, or 5 minutes after a round that made nothing."
-rules = ["A change that needs work comes before new work", "Choosing new work"]
+stops = "Only on Ctrl-C. If your usage limit is reached, it waits until the limit resets; if something on your computer fails (Docker, or its disk filling up), it says so and waits half an hour. Between rounds it waits 1 minute, or 5 minutes after a round that made nothing."
+rules = ["A change that needs work comes before new work", "Choosing new work", "A problem on this computer stops the round, instead of going to the agent"]
 
 [[command]]
 command = "work --question ID"

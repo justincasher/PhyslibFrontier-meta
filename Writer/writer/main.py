@@ -9,6 +9,8 @@
     ./Writer/write work --task revise      improve a change the reviewers didn't accept, using their feedback
     ./Writer/write work --change N         revise change N
     ./Writer/write doctor                  check that everything the writer needs is in place
+    ./Writer/write prune                   free Docker's disk of older downloaded dependencies (the writer
+                                           keeps the 2 used last by itself)
     ./Writer/write list                    list the tasks
     ./Writer/write questions               list the questions, open ones first (from the Core server)
     ./Writer/write directions              list the directions
@@ -91,7 +93,7 @@ import handbook
 import local_review
 from agent import Context, make_tools, system_prompt
 from agents.base import AgentError, UsageLimit
-from sandbox import DependencyError, Sandbox, check_docker
+from sandbox import DependencyError, InfraError, Sandbox, check_docker
 from workspace import Workspace, allowed
 
 WRITER = Path(__file__).resolve().parent.parent
@@ -882,6 +884,8 @@ def main() -> int:
         return 0
     if args.task == "doctor":
         return doctor(cfg, args.agent)
+    if args.task == "prune":
+        return prune(cfg, reviewer_cfg)
     if args.task == "work":
         return work(args, cfg, reviewer_cfg, tasks, project_url)
     if args.loop or args.work_task or args.change:
@@ -1298,6 +1302,8 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
         log(f"Starting the agent on task `{task_id}`.\n" if attempt == 1 else
             f"\nAttempt {attempt}: the agent carries on with the same change, fixing what the checks found.\n")
         submission = agents.backend(agent).run(cfg, system, args.note, ctx, make_tools(ctx), document)
+        if ctx.infra_error:   # Docker or the disk failed under a tool: the round stops, whatever the agent did
+            raise ctx.infra_error
         if submission is None:
             log("\nThe agent stopped without submitting a change. Nothing was uploaded.")
             if revision and not args.no_upload and \
@@ -1351,11 +1357,23 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
                 f"`{core['branch']}`, so the writer gives up on the change.")
             return abandon(f"it couldn't resolve its conflicts with the latest `{core['branch']}` "
                            f"({', '.join(workspace.marked(conflicts))})", 1)
+        if stalled >= stall_limit and what == "CI":
+            # Not uploaded: the reviewers' CI would only send it back, using up one of its revisions. It is
+            # left here; a revision is tried again once, as when the agent stops without submitting.
+            log(f"\n{stall_limit} attempts in a row haven't brought the change closer to passing the CI checks, so "
+                f"the writer stops working on it, and doesn't upload it: the reviewers would only send it back. "
+                f"It is left in {workspace.root}.")
+            if revision and not args.no_upload and \
+                    stopped_again(revision["current_revision"]) >= STOPS_BEFORE_GIVING_UP:
+                return abandon(f"the agent couldn't get it through the CI checks, {STOPS_BEFORE_GIVING_UP} times", 1)
+            return 1
         if stalled >= stall_limit:
-            # Upload what there is, so the work isn't lost: the reviewers review it, a writer can revise it
-            # (it counts toward the change's revisions), and a person can pick it up.
-            log(f"\n{stall_limit} attempts in a row haven't brought the change closer to passing, so the writer "
-                f"stops working on it and uploads it as it stands, so the work isn't lost. Still to do: {still}.")
+            # It passes CI, and only the self-review still finds things. Upload what there is, so the work
+            # isn't lost: the reviewers review it (and may find it passes), a writer can revise it (it
+            # counts toward the change's revisions), and a person can pick it up.
+            log(f"\n{stall_limit} attempts in a row haven't brought the change closer to passing the review, so the "
+                f"writer stops working on it and uploads it as it stands, so the work isn't lost. Still to do: "
+                f"{still}.")
             break
         log(f"\nThe change doesn't pass {what} yet, so the agent carries on with what it found.")
         current_prompt = task_prompt + "\n\n" + CARRY_ON
@@ -1469,6 +1487,9 @@ def see_through(args, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: s
             return "unfinished"
 
 
+INFRA_WAIT = 1800.0   # seconds `work --loop` waits after a problem on this computer (InfraError)
+
+
 class StopLoop(Exception):
     """`work --loop` on one question, direction or paper is done: exit with `code`."""
 
@@ -1529,8 +1550,16 @@ def work(args, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: str) -> 
             try:
                 code = (focused_round(args, item, cfg, reviewer_cfg, tasks, project_url) if item else
                         run_round(args, task_id, True, cfg, reviewer_cfg, tasks, project_url))
+                if not args.loop and code == 0 and UPLOADED.get("number") and not args.no_upload:
+                    return look_after(args, cfg, reviewer_cfg, tasks, project_url, UPLOADED["number"])
             except StopLoop as stop:
                 return stop.code
+            except InfraError as error:
+                # A claim this round made is already released (run_round); a change in review stays as it is.
+                log(f"\nThe writer stopped, because of a problem on this computer, not in the change:\n{error}")
+                if not args.loop:
+                    return 1
+                code, wait = None, INFRA_WAIT
             except UsageLimit as limit:
                 if not args.loop:
                     log(f"\nYour Claude usage limit is reached ({limit}). Try again later.")
@@ -1545,8 +1574,6 @@ def work(args, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: str) -> 
                 code, wait = 1, 600.0
                 log(f"\n{error}")
             if not args.loop:
-                if code == 0 and UPLOADED.get("number") and not args.no_upload:
-                    return look_after(args, cfg, reviewer_cfg, tasks, project_url, UPLOADED["number"])
                 return code
             if code is not None:
                 wait = 60.0 if code == 0 else 300.0
@@ -1556,6 +1583,25 @@ def work(args, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: str) -> 
     except KeyboardInterrupt:
         log("\nStopped.")
         return 0
+
+
+def prune(cfg: dict, reviewer_cfg: dict) -> int:
+    """Remove every downloaded set of dependencies but the one used last, from Docker's disk."""
+    check_docker()
+    DATA.mkdir(exist_ok=True)
+    lock = (DATA / "lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit("The writer is running: stop it first, then prune.") from None
+    try:
+        removed = Sandbox(cfg, reviewer_cfg["dependencies"], Workspace(DATA).root, DATA / "state").prune(1)
+    finally:
+        lock.close()
+    log(f"Removed {len(removed)} older set{'' if len(removed) == 1 else 's'} of downloaded dependencies"
+        + (f": {', '.join(removed)}." if removed else ".")
+        + "\n`docker system prune` frees what else Docker keeps that nothing uses.")
+    return 0
 
 
 def doctor(cfg: dict, asked_agent: str | None) -> int:

@@ -16,7 +16,7 @@ from typing import Callable
 
 from anthropic import beta_tool
 
-from sandbox import Sandbox
+from sandbox import InfraError, Sandbox
 from workspace import PathError, Workspace
 
 FRAME = """You are a writer for PhyslibFrontier, a Lean 4 project that builds on Physlib, a library \
@@ -107,6 +107,8 @@ class Context:
     can_abandon: bool = False
     # Lines the change adds and deletes, in the files it would upload, not counting the scratchpad.
     size: Callable[[], tuple[int, int]] | None = None
+    # A problem on this computer (Docker, its disk) that stopped a tool: the round ends with it.
+    infra_error: InfraError | None = None
 
 
 # A change's size: about 500 lines added at most, as a rough limit. Not enforced: `check` reports it, and
@@ -288,6 +290,18 @@ def make_tools(ctx: Context) -> list:
             hits += [f"{relative}:{n}: {line}" for n, line in enumerate(lines, 1) if regex.search(line)]
         return clip("\n".join(hits[:500])) or "No matches."
 
+    def sandboxed(action: Callable[[], str]) -> str:
+        """`action`'s answer; but when Docker or the disk fails (InfraError), the round stops: the agent is
+        told to stop, rather than given the error to fix, and the writer says what is wrong."""
+        if ctx.infra_error is None:
+            try:
+                return action()
+            except InfraError as error:
+                ctx.infra_error = error
+                ctx.log(f"  {error}")
+        return (f"The writer is stopping this round, because of a problem on this computer, not in your change: "
+                f"{ctx.infra_error}\nDon't try to fix it, and don't call any more tools. Stop now.")
+
     @beta_tool
     def run(command: str) -> str:
         """Run a shell command in /work, the project, in a sandbox with no network.
@@ -296,17 +310,23 @@ def make_tools(ctx: Context) -> list:
             command: The command, for example `lake build` or `lake env lean PhyslibFrontier/Basic.lean`.
         """
         ctx.log(f"  $ {command}")
-        result = ctx.sandbox.run(command)
-        return clip(f"Exit code {result.code}.\n{result.output}")
+
+        def go() -> str:
+            result = ctx.sandbox.run(command)
+            return clip(f"Exit code {result.code}.\n{result.output}")
+        return sandboxed(go)
 
     @beta_tool
     def check() -> str:
         """Run the reviewers' CI on the project: the build, with no warnings allowed, then every CI script."""
         ctx.log("  Running the reviewers' CI checks.")
-        report = ctx.check()
-        if ctx.size:
-            report = f"{size_note(*ctx.size())}\n\n{report}"
-        return clip(report)
+
+        def go() -> str:
+            report = ctx.check()
+            if ctx.size:
+                report = f"{size_note(*ctx.size())}\n\n{report}"
+            return clip(report)
+        return sandboxed(go)
 
     @beta_tool
     def update_dependencies(package: str = "") -> str:
@@ -321,11 +341,16 @@ def make_tools(ctx: Context) -> list:
             package: The package to update, or empty for all.
         """
         ctx.log(f"  Updating dependencies {package}".rstrip())
-        try:
-            result = ctx.sandbox.update_dependencies(package)
-        except Exception as error:  # noqa: BLE001 - reported to the agent
-            return f"Error: {error}"
-        return clip(f"Exit code {result.code}.\n{result.output}")
+
+        def go() -> str:
+            try:
+                result = ctx.sandbox.update_dependencies(package)
+            except InfraError:
+                raise
+            except Exception as error:  # noqa: BLE001 - reported to the agent
+                return f"Error: {error}"
+            return clip(f"Exit code {result.code}.\n{result.output}")
+        return sandboxed(go)
 
     @beta_tool
     def submit(title: str, description: str) -> str:

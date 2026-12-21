@@ -22,6 +22,7 @@ Everything else goes to the writer, for example:
     physlib-frontier work          choose a useful task, do it, check it, upload it
     physlib-frontier work --loop   keep going until Ctrl-C
     physlib-frontier doctor        check that everything is in place
+    physlib-frontier prune         free Docker's disk of older downloaded dependencies
     physlib-frontier --help        the writer's full help
 """
 
