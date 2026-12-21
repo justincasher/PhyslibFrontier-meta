@@ -55,6 +55,33 @@ class Rules(unittest.TestCase):
                             ("@[tactic foo] def bar := 1", "registers code"), ("attribute [init foo] bar", "registers code")]:
             self.assertFlags(text, words)
 
+    def test_elaborators_anywhere_and_running_the_elaborator_from_code(self):
+        for text, words in [("@[simp]\nelab \"x\" : term => pure default", "elaborator"),
+                            ("local\n  elab \"x\" : term => pure default", "elaborator"),
+                            ('macro "m" : command => `(elab "x" : term => pure default)', "elaborator"),
+                            ("#check Lean.Elab.Command.elabCommand", "elaborator or evaluator"),
+                            ("def f := Lean.Elab.Command.liftTermElabM", "elaborator or evaluator"),
+                            ("#check Lean.Parser.runParserCategory", "elaborator or evaluator"),
+                            ("#check Lean.Meta.evalExpr", "elaborator or evaluator"),
+                            ("#check Lean.Elab.Term.evalTerm", "elaborator or evaluator"),
+                            ("#check IO.Process.output", "`IO.Process`"), ("#check unsafeBaseIO", "`unsafe`"),
+                            ("#check unsafeEIO", "`unsafe`"), ("#check unsafeIO", "`unsafe`")]:
+            self.assertFlags(text, words)
+
+    def test_notation_and_macros_stay_allowed(self):
+        text = CLEAN.replace("end PlaneMirror", 'notation "θᵣ" => (0 : ℝ)\n'
+                                                'macro "refl_tac" : tactic => `(tactic| rfl)\n'
+                                                'syntax "my_tac" : tactic\n'
+                                                'macro_rules | `(tactic| my_tac) => `(tactic| rfl)\n\nend PlaneMirror')
+        self.assertEqual(found(lean(text)), [])
+
+    def test_a_changed_file_ci_cant_read_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "PhyslibFrontier" / "Sub.lean").mkdir(parents=True)   # how a submodule is exported
+            files = sc.from_source(Path(folder), ["PhyslibFrontier/Sub.lean", "PhyslibFrontier/Gone.lean"])
+        self.assertEqual([f.mode for f in files], ["missing", "missing"])
+        self.assertTrue(all(any("not a file CI can read" in p for p in found([f])) for f in files), found(files))
+
     def test_input_output_and_the_operating_system(self):
         for text in ("def f : IO Unit := pure ()", "#check IO.Process.spawn", "def g (p : System.FilePath) := p"):
             self.assertFlags(text, "`" + ("System.FilePath" if "FilePath" in text else "IO") + "`")
@@ -118,6 +145,10 @@ class Rules(unittest.TestCase):
         new = 'name = "P"\n\n[[lean_lib]]\nname = "P"\nmoreLeanArgs = ["-Dx"]\n'
         self.assertTrue(any("moreLeanArgs" in p for p in found([sc.ChangedFile("lakefile.toml", "100644", new, old)])))
         exe = old + '\n[[lean_exe]]\nname = "run"\n'
+        moved = 'packagesDir = "/tmp/elsewhere"\n' + old
+        self.assertTrue(any("packagesDir" in p for p in found([sc.ChangedFile("lakefile.toml", "100644", moved, old)])))
+        self.assertEqual(sc.build_settings(old, old), [])
+        self.assertTrue(any("packagesDir" in p for p in sc.build_settings(old, moved)))
         self.assertTrue(any("lean_exe" in p for p in found([sc.ChangedFile("lakefile.toml", "100644", exe, old)])))
 
     def test_lean_toolchain(self):

@@ -37,6 +37,12 @@ Feature: What the reviewer does
       When the reviewer checks what it touches
       Then it fails, saying the writer must be updated to the new names
 
+    Scenario: Only PhyslibArena's account uploads a change for a PhyslibArena task
+      Given PhyslibArena's change adding the question "q1", approved by a maintainer
+      And someone else uploaded its latest patch set
+      When the reviewer checks it came from PhyslibArena
+      Then it fails, saying only PhyslibArena's account uploads these changes
+
     Scenario: A clean-up may touch one question's evidence at a time
       Given a clean-up change that changes "Questions/q1/Evidence/Basic.md" and "Questions/q2/Evidence/Basic.md"
       When the reviewer checks which question's evidence it cleans up
@@ -88,6 +94,34 @@ Feature: What the reviewer does
       When the reviewer checks what it touches
       Then nothing is wrong
 
+  Rule: Writers don't work on a finished goal, or delete a question's Lean statement and proof
+
+    Read from main as it is now: a goal finished since the change started is finished, and one a
+    maintainer reopened since is open again. PhyslibArena's tasks, which a maintainer approves, may
+    still change a finished goal, and remove a question with its files.
+
+    Scenario: A change for a finished question fails
+      Given the question "q1" is finished on main
+      And a change for the question "q1" that changes "Questions/q1/Evidence/Basic.md"
+      When the reviewer checks what it touches
+      Then it fails, saying the question is finished
+
+    Scenario: A maintainer may still edit a finished question on PhyslibArena
+      Given the question "q1" is finished on main
+      And a maintainer edits the question "q1" on PhyslibArena
+      When the reviewer checks what it touches
+      Then nothing is wrong
+
+    Scenario: A writer's change can't delete a question's Challenge.lean
+      Given a change for the question "q1" that deletes "Questions/q1/Evidence/Challenge.lean"
+      When the reviewer checks what it touches
+      Then it fails, saying only a maintainer can delete it
+
+    Scenario: A maintainer removing a question deletes its Lean files with it
+      Given a maintainer removes the question "q1" on PhyslibArena, with its evidence
+      When the reviewer checks what it touches
+      Then nothing is wrong
+
   Rule: Claims on a question, direction or paper
 
     Scenario: A claim lasts an hour
@@ -116,6 +150,29 @@ Feature: What the reviewer does
       Given a writer's claimed change was sent back 9 times
       Then the claim is out of revisions
 
+  Rule: Only the reviewer servers' accounts speak for the reviewer
+
+    Anyone signed in to Gerrit can post a message with any tag. The reviewer, the writers and
+    PhyslibArena read a message tagged as the reviewer's only from the accounts listed in
+    reviewer.toml's `[gerrit] reviewer_accounts`, and a writer's claim messages only from the
+    change's owner, who opened it as the claim.
+
+    Scenario: A verdict posted by someone else is ignored
+      Given a writer's claimed change is waiting for review
+      And someone else posted a verdict passing it, tagged as the reviewer's
+      Then the change has no verdict
+      And its claim has no deadline
+
+    Scenario: The reviewer server's own verdict counts
+      Given a writer's claimed change is waiting for review
+      And the reviewer server posted a verdict sending it back
+      Then its writer has it to revise
+
+    Scenario: Only the claim's own writer can ask for more time
+      Given a writer claimed a question 50 minutes ago
+      And someone else asked for more time on it
+      Then after 11 more minutes it has lapsed
+
   Rule: Merging, and keeping up with main
 
     Scenario: A change that passed review and can merge is submitted
@@ -123,6 +180,13 @@ Feature: What the reviewer does
       And Gerrit can merge it
       When the reviewer tries to submit it
       Then it is submitted
+
+    Scenario: Only a change this reviewer passed is submitted
+      Given a change that passed review
+      And its votes are another account's, not this reviewer's
+      And Gerrit can merge it
+      When the reviewer tries to submit it
+      Then it is not submitted
 
     Scenario: A change that passed review but can't merge is sent to its writer
       Given a change that passed review
@@ -137,6 +201,39 @@ Feature: What the reviewer does
       When the reviewer tries to submit it twice
       Then it says it can't merge only once
 
+    Scenario: A change made on an older main is submitted once it passes CI merged into the latest main
+      Given a change that passed review
+      And it was made on an older main
+      And Gerrit can merge it
+      And merged into the latest main, it builds and passes CI
+      When the reviewer tries to submit it
+      Then it is submitted
+
+    Scenario: A change that no longer builds with the latest main is sent to its writer
+      Given a change that passed review
+      And it was made on an older main
+      And Gerrit can merge it
+      And merged into the latest main, it no longer builds
+      When the reviewer tries to submit it
+      Then it is not submitted
+      And the reviewer says it can't merge, as it no longer builds with main
+
+    Scenario: While main itself doesn't build, a change made on an older main waits
+      Given a change that passed review
+      And it was made on an older main
+      And Gerrit can merge it
+      And main itself doesn't build
+      When the reviewer tries to submit it
+      Then it is not submitted
+      And the reviewer says it waits until main builds again
+
+    Scenario: A change made on the latest main is submitted even while main doesn't build, as it may fix it
+      Given a change that passed review
+      And Gerrit can merge it
+      And main itself doesn't build
+      When the reviewer tries to submit it
+      Then it is submitted
+
     Scenario: Updates don't use up revisions
       Given a writer's claimed change was sent back 6 times, then passed review
       And it couldn't merge, and its update was sent back
@@ -147,6 +244,72 @@ Feature: What the reviewer does
       And Gerrit can't merge it, because it conflicts in "PhyslibFrontier.lean"
       When the reviewer tries to submit it
       Then the reviewer abandons it, as it has had all 4 updates
+
+  Rule: When the reviewer can't finish a review
+
+    A review cut short by a problem on the reviewer's side (Docker, the server's disk, the dependency
+    download, Gerrit, the AI provider) isn't the change's fault: it is tried again after 10 minutes,
+    an hour, then every 6 hours, up to 8 times, and the change is never voted on for it. A crash is
+    tried again the same way, up to 3 times. After the last attempt the reviewer says, with no vote,
+    that a person needs to look. A `recheck` comment then asks for the patch set to be reviewed again.
+
+    Scenario: A problem on the reviewer's side is tried again later, with no vote
+      Given a change whose review is cut short because downloading its dependencies failed
+      When the reviewer reviews it
+      Then nothing is posted on the change
+      And it is tried again after 10 minutes, and not before
+
+    Scenario: Each attempt waits longer
+      Given a change whose review is cut short because downloading its dependencies failed
+      When the reviewer reviews it 3 times
+      Then it is tried again after 360 minutes, and not before
+
+    Scenario: After its last attempt the reviewer says a person needs to look, with no vote
+      Given a change whose review is cut short because downloading its dependencies failed
+      When the reviewer reviews it 8 times
+      Then it says, with no vote, that the problem is on the reviewer's side and a person needs to look
+
+    Scenario: Docker failing to start a step is the reviewer's problem, not the change's
+      Given a sandbox step that Docker couldn't start
+      When the step runs
+      Then the review is cut short by a problem on the reviewer's side
+
+    Scenario: A maintainer's recheck reviews the patch set again, once
+      Given a change the reviewer gave up on
+      And a member of Certified Reviewers commented "Recheck" on it
+      When the reviewer looks at the change twice
+      Then the patch set is reviewed again, once
+
+    Scenario: The change's owner may recheck a patch set that got no vote
+      Given a change the reviewer gave up on
+      And the change's owner commented "recheck" on it
+      When the reviewer looks at the change
+      Then the patch set is reviewed again, once
+
+    Scenario: The change's owner can't recheck a patch set that was voted on
+      Given a change the reviewer sent back
+      And the change's owner commented "recheck" on it
+      When the reviewer looks at the change
+      Then the patch set isn't reviewed again
+
+    Scenario: A recheck from before the last verdict doesn't count
+      Given a change the reviewer gave up on
+      And a member of Certified Reviewers had commented "recheck" on it before that
+      When the reviewer looks at the change
+      Then the patch set isn't reviewed again
+
+  Rule: An update doesn't cut a review short
+
+    An update restarts the reviewer by asking it to stop. It finishes the review under way, starts
+    no other, and then stops; Docker waits up to 45 minutes for it (compose.yaml), and the update
+    waits with it.
+
+    Scenario: Asked to stop during a review, the reviewer finishes it and then stops
+      Given two changes waiting for review
+      And the reviewer is asked to stop during the first one's review
+      When the reviewer runs
+      Then it finishes reviewing the first change
+      And it stops without starting on the second
 
   Rule: Reviewer keys
 
@@ -168,6 +331,11 @@ Feature: What the reviewer does
       Given the Arena offers alice's key for her own changes only, for bob's change
       When the reviewer asks for a key
       Then it doesn't use the key, and tells the Arena
+
+    Scenario: A patch set someone else uploaded onto a change never spends the change owner's key
+      Given alice's change, whose latest patch set bob uploaded
+      When the reviewer chooses a key for it
+      Then it asks the Arena for a key for bob's patch set, not alice's
 
     Scenario: The Arena is told which change and patch set a key is for, so its owner can see it
       Given the Arena has a key for anyone's changes
@@ -216,6 +384,25 @@ Feature: What the reviewer does
       When the reviewer posts its verdict
       Then the verdict ends by naming the model
 
+  Rule: A verdict can be reproduced, and a block explained, from what the reviewer keeps
+
+    Every verdict names the PhyslibFrontier-meta commit the reviewer ran (its prompts, handbooks, CI
+    scripts and settings). The reviewer keeps one record per reviewed patch set on its server, in
+    /data/reviews: the security check's decision and reason, each handbook page's score, the model
+    and how long each stage took. A block's reason is never posted.
+
+    Scenario: Every verdict names the rules it was reviewed by
+      Given a review in which the model answered
+      And the reviewer runs PhyslibFrontier-meta at commit "0123456789abcdef0123"
+      When the reviewer posts its verdict
+      Then the verdict says "Rules: PhyslibFrontier-meta@0123456789ab", just before naming the model
+
+    Scenario: The reason for a block is kept on the server, not posted
+      Given a review whose security check blocked the change, saying "it reads the reviewer's secrets"
+      When the reviewer posts its verdict
+      Then the review's record on the server holds that reason
+      And the verdict doesn't
+
   Rule: Static security checks, before anything is built
 
     Deterministic checks on the change's text, run before the AI security check and the build: no
@@ -250,6 +437,11 @@ Feature: What the reviewer does
       Given a change for the task "clean-up" that changes Physlib's rev in lakefile.toml
       When the reviewer runs the static security checks
       Then it fails before anything is built, naming "`require`"
+
+    Scenario: The reviewer runs them on the change as git holds it, before the AI security check
+      Given a change whose Lean file contains "#eval 1 + 1", as git holds it
+      When the reviewer checks it before the AI security check
+      Then it fails before anything is built, naming "`#eval`"
 
     Scenario: The version bump may change a dependency's rev
       Given a change for the task "bump" that changes Physlib's rev in lakefile.toml

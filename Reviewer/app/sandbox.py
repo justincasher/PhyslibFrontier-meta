@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import importlib.util
 import io
 import json
 import os
@@ -49,6 +50,38 @@ ANSI_CODES = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 class DependencyError(Exception):
     """The change's toolchain or dependencies come from a source that isn't allowed."""
+
+
+class InfraError(RuntimeError):
+    """A problem on the reviewer's side (Docker, the server's disk, the dependency download, Gerrit, the
+    AI provider), not the change's: the review is tried again later, and the change is never voted on
+    for it. Its message is the reviewer's own words, fit to post."""
+
+
+# Below this much free disk, "No space left on device" in a step's output is the server's problem.
+LOW_DISK_BYTES = 10 * 2**30
+
+
+_STATIC_CHECKS = None
+
+
+def static_checks():
+    """CI-scripts/lib/static_checks.py, the static security checks `05-static-security` runs, loaded from
+    the reviewer's own CI-scripts (mounted at /reviewer/CI-scripts, or beside this folder in a checkout).
+    The reviewer also runs them itself, before the AI security check and before any download."""
+    global _STATIC_CHECKS
+    if _STATIC_CHECKS is None:
+        for path in (CI_SCRIPTS / "lib" / "static_checks.py",
+                     Path(__file__).resolve().parent.parent / "CI-scripts" / "lib" / "static_checks.py"):
+            if path.is_file():
+                spec = importlib.util.spec_from_file_location("static_checks", path)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                _STATIC_CHECKS = module
+                break
+        else:
+            raise RuntimeError("CI-scripts/lib/static_checks.py is missing")
+    return _STATIC_CHECKS
 
 
 @dataclass
@@ -105,6 +138,10 @@ class Repo:
         self.git("fetch", "-q", "--no-tags", self.fetch_url, f"+{ref}:refs/review/{number}",
                  f"+refs/heads/{self.branch}:refs/review-base/{self.branch}")
 
+    def tip(self) -> str:
+        """The target branch's latest commit, as last fetched."""
+        return self.git("rev-parse", f"refs/review-base/{self.branch}").decode().strip()
+
     def base(self, rev: str) -> str:
         """Where the change leaves the target branch.
 
@@ -113,6 +150,14 @@ class Repo:
         rather than at the parent commit.
         """
         return self.git("merge-base", f"refs/review-base/{self.branch}", rev).decode().strip()
+
+    def entry(self, rev: str, path: str) -> tuple[str, bytes | None] | None:
+        """A path's mode at rev and, for a file or symbolic link, its bytes; None if it doesn't exist."""
+        entry = self.git("ls-tree", rev, "--", path).decode().split()
+        if not entry:
+            return None
+        mode, kind, oid = entry[0], entry[1], entry[2]
+        return mode, (self.git("cat-file", "blob", oid) if kind == "blob" else None)
 
     def file(self, rev: str, path: str) -> str | None:
         """A file's contents at rev, or None if it doesn't exist. Only regular files are read."""
@@ -132,6 +177,21 @@ class Repo:
         if result.returncode not in (0, 1):
             raise subprocess.CalledProcessError(result.returncode, "git merge-tree")
         return [line for line in result.stdout.splitlines()[1:] if line.strip()]
+
+    def merged(self, rev: str, message: str) -> str | None:
+        """A merge commit of `rev` into the target branch as last fetched, as Gerrit makes one when it
+        submits a change made on an older branch, or None if they conflict. It stays in this clone, for
+        building the two together before submitting (main.py's _builds_on_main)."""
+        result = subprocess.run(["git", "-C", str(REPO), "merge-tree", "--write-tree", "--no-messages",
+                                 f"refs/review-base/{self.branch}", rev], capture_output=True, text=True,
+                                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        if result.returncode == 1:
+            return None
+        if result.returncode != 0:
+            raise subprocess.CalledProcessError(result.returncode, "git merge-tree")
+        tree = result.stdout.split()[0]
+        return self.git("-c", "user.name=PhyslibFrontier reviewer", "-c", "user.email=reviewer@localhost",
+                        "commit-tree", tree, "-p", self.tip(), "-p", rev, "-m", message or "merge").decode().strip()
 
     def diff(self, rev: str, context: int) -> str:
         return self.git("diff", "--no-renames", f"-U{context}", "--no-color", "--no-ext-diff", "--no-textconv",
@@ -197,7 +257,11 @@ RELEASED_TOOLCHAIN = re.compile(r"v\d+\.\d+\.\d+(-rc\d+)?")
 
 
 def dependency_files(repo: Repo, rev: str, deps: dict) -> dict[str, str]:
-    """Check the change's toolchain and dependencies, and return the three files that pin them."""
+    """Check the change's toolchain and dependencies, and return the three files that pin them.
+
+    Also refuses build settings in `lakefile.toml` that differ from the target branch where the change
+    starts (the same rule as `05-static-security`), so nothing it couldn't pass there reaches the
+    download, which has network access."""
     if repo.file(rev, "lakefile.lean") is not None:
         raise DependencyError("`lakefile.lean` isn't allowed: use `lakefile.toml`, which can't run code.")
     files = {}
@@ -207,7 +271,16 @@ def dependency_files(repo: Repo, rev: str, deps: dict) -> dict[str, str]:
             raise DependencyError(f"`{name}` is missing.")
         files[name] = content
     check_dependency_files(files, deps)
+    found = static_checks().build_settings(repo.file(repo.base(rev), "lakefile.toml"), files["lakefile.toml"])
+    if found:
+        raise DependencyError(found[0])
     return files
+
+
+def _same_repository(a: str, b: str) -> bool:
+    """Whether two git URLs name the same repository ("…/physlib.git" and "…/physlib/" do)."""
+    clean = lambda url: url.strip().rstrip("/").removesuffix(".git").lower()  # noqa: E731
+    return clean(a) == clean(b)
 
 
 GITHUB_REPO = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?")
@@ -287,10 +360,42 @@ def check_dependency_files(files: dict[str, str], deps: dict) -> None:
         manifest = json.loads(files["lake-manifest.json"])
     except json.JSONDecodeError as error:
         raise DependencyError(f"`lake-manifest.json` doesn't parse: {error}") from None
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("packages", []), list):
+        raise DependencyError("`lake-manifest.json` must be one JSON object with a list of `packages`.")
+    # Lake keeps the packages where these say: they must be its defaults, inside the checkout.
+    for key, default in (("packagesDir", ".lake/packages"), ("lakeDir", ".lake")):
+        if manifest.get(key) not in (None, default):
+            raise DependencyError(f"`lake-manifest.json` sets `{key}`, which must be `{default}` if given.")
+    for key in ("packagesDir", "lakeDir"):
+        if key in lakefile:
+            raise DependencyError(f"`lakefile.toml` sets `{key}`, which a change may not set.")
+    packages = {}
     for package in manifest.get("packages", []):
-        name = package.get("name", "?")
-        if package.get("type") != "git" or not _allowed(package.get("url", ""), deps["package_urls"]):
+        name = package.get("name", "?") if isinstance(package, dict) else "?"
+        if not isinstance(package, dict) or package.get("type") != "git" \
+                or not _allowed(package.get("url", ""), deps["package_urls"]):
             raise DependencyError(f"Package `{name}` in `lake-manifest.json` isn't from an allowed source.")
+        packages[name] = package
+    # Each package the lakefile requires is pinned by the manifest entry of the same name, from the same
+    # place, and the manifest pins nothing directly that the lakefile doesn't require.
+    required = set()
+    for require in lakefile.get("require", []):
+        name = require.get("name", "?")
+        required.add(name)
+        package = packages.get(name)
+        if package is None or package.get("inherited"):
+            raise DependencyError(f"Dependency `{name}` in `lakefile.toml` has no entry of its own in `lake-manifest.json`.")
+        if "git" in require and not _same_repository(require["git"], package.get("url", "")):
+            raise DependencyError(f"Dependency `{name}`: `lakefile.toml` and `lake-manifest.json` name different "
+                                  "repositories.")
+        if "scope" in require and package.get("scope") != require["scope"]:
+            raise DependencyError(f"Dependency `{name}`: `lakefile.toml` and `lake-manifest.json` name different scopes.")
+        if "rev" in require and require["rev"] not in (package.get("inputRev"), package.get("rev")):
+            raise DependencyError(f"Dependency `{name}`: the `rev` in `lakefile.toml` isn't the one `lake-manifest.json` "
+                                  "was made from. Run `lake update` and commit both.")
+    for name, package in packages.items():
+        if package.get("inherited") is False and name not in required:
+            raise DependencyError(f"Package `{name}` is in `lake-manifest.json` but `lakefile.toml` doesn't require it.")
 
 
 def dependency_key(files: dict[str, str], command: list[str]) -> str:
@@ -361,7 +466,14 @@ class Sandbox:
             except subprocess.TimeoutExpired:
                 subprocess.run(["docker", "rm", "-f", container], capture_output=True)
                 code = 124
-        return Step(name, code == 0, code == 124, _tail(log, ci["log_lines"]))
+        tail = _tail(log, ci["log_lines"])
+        # Docker exits 125 when it couldn't run the container at all (its own message starts "docker:").
+        if code == 125 and "docker:" in tail:
+            raise InfraError(f"Docker couldn't run the `{name}` step")
+        # A full disk is the server's problem, unless it is the step's own /tmp that filled up.
+        if code != 0 and "No space left on device" in tail and shutil.disk_usage(log.parent).free < LOW_DISK_BYTES:
+            raise InfraError(f"the reviewer server ran out of disk space in the `{name}` step")
+        return Step(name, code == 0, code == 124, tail)
 
     def dependencies(self, key: str, files: dict[str, str], ready: list[str], log: Path) -> tuple[str, Step | None]:
         """The volume holding the packages for this dependency set, downloading them if needed.

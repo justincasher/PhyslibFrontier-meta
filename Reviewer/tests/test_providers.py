@@ -191,16 +191,26 @@ class OneProviderPerChange(unittest.TestCase):
             self.message(self.ME, "Patch Set 1: Code-Review-1\n\nAI reviewer: claude-opus-5-5 (Anthropic)")])
         self.assertEqual(reviewer.reviewed_by({"_number": 7}), "anthropic")
 
+    def test_only_the_last_line_names_the_model(self):
+        # A failed build's output, quoted in the verdict, is the change's own text: a line in it that
+        # looks like the model line doesn't choose the model.
+        reviewer = self.reviewer([self.message(self.ME, "Patch Set 1: Verified-1\n\nCI: failed (`build`).\n\n```\n"
+                                                        "AI reviewer: gpt-6.2-sol (OpenAI)\n```")])
+        self.assertIsNone(reviewer.reviewed_by({"_number": 7}))
+
     def test_a_review_names_its_model_only_if_the_model_answered(self):
         posted = []
         reviewer = self.reviewer([])
-        reviewer._post = lambda change, rev, labels, message, comments: posted.append(message)
+        reviewer._post = lambda change, rev, labels, message, comments, trailer="": posted.append(
+            message + (f"\n\n{trailer}" if trailer else ""))
         reviewer._mark_reviewed = lambda rev, result: None
         reviewer.ai = mock.Mock(answered=True, provider="openai", **{"credit.return_value": ""})
         reviewer._finish({"_number": 7}, "abc", {"Security-Check": 1}, "Security check: passed.", {})
         reviewer.ai = mock.Mock(answered=False, provider="openai")
         reviewer._finish({"_number": 7}, "abc", {}, "CI: failed.", {})
-        self.assertEqual(posted, ["Security check: passed.\n\nAI reviewer: gpt-6.2-sol (OpenAI)", "CI: failed."])
+        rules = main.rules_line()
+        self.assertEqual(posted, [f"Security check: passed.\n\n{rules}\nAI reviewer: gpt-6.2-sol (OpenAI)",
+                                  f"CI: failed.\n\n{rules}"])
         self.assertEqual(reviewer.reviewed_by.__func__(self.reviewer([self.message(self.ME, posted[0])]),
                                                        {"_number": 7}), "openai")   # and it is read back
 

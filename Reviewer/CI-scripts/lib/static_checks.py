@@ -25,7 +25,8 @@ from pathlib import Path
 @dataclass
 class ChangedFile:
     path: str
-    mode: str | None        # its new mode, such as "100644"; None if the change deletes it
+    mode: str | None        # its new mode, such as "100644"; None if the change deletes it; "missing" if the
+                            # change has it but CI couldn't read it as a file (a submodule, say)
     text: str | None        # its new contents; None if deleted, or not text (binary)
     old_text: str | None    # its contents before the change; None if new or not text
     binary: bool = False
@@ -51,7 +52,7 @@ def from_source(source: Path, paths: list[str], base: Path | None = None) -> lis
         if target.is_symlink():
             files.append(ChangedFile(path, "120000", None, old_text, binary=True))
         elif not target.is_file():
-            continue
+            files.append(ChangedFile(path, "missing", None, old_text, binary=True))
         else:
             text = _decode(target.read_bytes())
             mode = "100755" if os.stat(target).st_mode & 0o111 else "100644"
@@ -72,13 +73,19 @@ LEAN_RULES = [
     (r"#exit\b", "`#exit` stops Lean checking the rest of the file"),
     (r"\brun_(?:cmd|elab|meta)\b", "`run_cmd`, `run_elab` and `run_meta` run code while Lean compiles the file"),
     (rf"{DECL}(?:builtin_)?initialize\b", "`initialize` runs code when the module is imported"),
-    (rf"{DECL}elab(?:_rules)?\b", "a new elaborator (`elab`, `elab_rules`) runs code while Lean compiles"),
+    # Anywhere, not only where a declaration starts: a declaration can be spread over lines, or made
+    # by a macro from pieces. `notation`, `macro`, `syntax` and `macro_rules` stay allowed: they only
+    # rewrite syntax, and can't run input or output.
+    (r"\belab(?:_rules)?\b", "a new elaborator (`elab`, `elab_rules`) runs code while Lean compiles"),
+    (r"\b(?:elabCommand|elabTerm|runParserCategory|evalTerm|evalExpr|evalDecl|evalConst)\b|\bLean\.Elab\.Command\b",
+     "running Lean's elaborator or evaluator from code (`elabCommand`, `evalTerm`, ...) runs code while Lean compiles"),
     (r"\b(?:CoreM|MetaM|TermElabM|CommandElabM|TacticM)\b", "metaprogramming (`MetaM`, `TacticM`, ...) runs code while Lean compiles"),
     (r"\b(?:addDecl|addAndCompile|modifyEnv|setEnv)\b", "changing the environment from code adds declarations not written in source"),
     (r"(?:@\[|\battribute\s*\[)[^\]]*\b(?:tactic|command_elab|term_elab|init|builtin_init|builtin_\w+)\b",
      "an attribute that registers code to run while Lean compiles or imports"),
     # 2. Input, output and the operating system.
     (r"\b(?:IO|EIO|BaseIO)\b", "`IO` (input, output and the operating system)"),
+    (r"\bIO\.Process\b|\bProcess\.(?:spawn|output|run)\b", "`IO.Process` runs other programs"),
     (r"\bSystem\.FilePath\b", "`System.FilePath` (the file system)"),
     # 3. Getting around Lean's checks.
     (r"\bunsafe\w*|\bptrAddrUnsafe\b", "`unsafe` code gets around Lean's checks"),
@@ -114,8 +121,9 @@ ALLOWED_FILES = re.compile(r"(?:.*\.lean|.*\.md|docs/references\.bib|lakefile\.t
 FORBIDDEN_PATHS = re.compile(r"(?:^|/)(?:\.github|\.vscode)/|(?:^|/)(?:\.gitattributes|\.gitmodules|\.envrc|Makefile|lakefile\.lean)$")
 LONG_LINE = 500             # in a Lean file
 # lakefile.toml settings a change may not add or alter (Security-Checks/Prompt.md, section 6).
+# `packagesDir` too: it moves where Lake keeps the downloaded packages.
 BUILD_KEYS = {"moreLeanArgs", "weakLeanArgs", "moreLinkArgs", "leanOptions", "plugins", "dynlibs",
-              "precompileModules", "extraDepTargets", "moreServerOptions", "moreGlobalServerArgs"}
+              "precompileModules", "extraDepTargets", "moreServerOptions", "moreGlobalServerArgs", "packagesDir"}
 TOOLCHAIN = re.compile(r"leanprover/lean4:v\d+\.\d+\.\d+(?:-rc\d+)?\s*")
 
 
@@ -186,6 +194,15 @@ def _build_settings(old: dict, new: dict, where: str = "") -> list[str]:
     return found
 
 
+def build_settings(old_text: str | None, new_text: str) -> list[str]:
+    """Build settings that `lakefile.toml` (as TOML text) changes from `old_text`, as messages. Also
+    used by the reviewer before it downloads the dependencies (Reviewer/app/sandbox.py)."""
+    try:
+        return _build_settings(tomllib.loads(old_text) if old_text else {}, tomllib.loads(new_text))
+    except tomllib.TOMLDecodeError as error:
+        return [f"`lakefile.toml`: isn't valid TOML ({error})."]
+
+
 def _bumps_only_revs(old: dict, new: dict, task_id: str | None) -> bool:
     """Whether the version bump changes only the `rev` of the same dependencies (its job)."""
     before, after = old.get("require") or [], new.get("require") or []
@@ -200,6 +217,9 @@ def problems(files: list[ChangedFile], commit_message: str = "", task_id: str | 
     found = []
     for f in files:
         if f.mode is None:      # deleted: nothing of it runs
+            continue
+        if f.mode == "missing":
+            found.append(f"`{f.path}`: in the change, but not a file CI can read (a submodule, or a folder).")
             continue
         if FORBIDDEN_PATHS.search(f.path) or not ALLOWED_FILES.fullmatch(f.path):
             found.append(f"`{f.path}`: not a file a change may add or modify (only Lean, Markdown, "

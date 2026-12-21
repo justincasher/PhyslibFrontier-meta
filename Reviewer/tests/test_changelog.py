@@ -270,5 +270,54 @@ class KeepingUpWithMain(unittest.TestCase):
         self.assertTrue(changelog.can_return(c, None))
 
 
+class WhoSaidIt(unittest.TestCase):
+    """Anyone signed in can post a message with any tag: once trusted, only the reviewer servers'
+    reviewer messages count, and only the change's owner's claim messages."""
+
+    def setUp(self):
+        changelog.trust({"gerrit": {"reviewer_accounts": ["reviewer-1"]}})
+
+    def tearDown(self):
+        changelog._reviewer_accounts = None
+
+    @staticmethod
+    def by(m: dict, username: str, account: int) -> dict:
+        return {**m, "author": {"_account_id": account, "username": username}}
+
+    def test_a_forged_verdict_is_ignored(self):
+        forged = self.by(verdict(10, 2, "Security-Check+1 Verified+1 Code-Review+1"), "mallory", 7)
+        c = change([self.by(CLAIM, "writer", 1), forged], patch_set=2, wip=False)
+        self.assertEqual(changelog.verdicts(c), [])
+        self.assertIsNone(changelog.first_approval(c))
+        self.assertEqual(changelog.claim_state(c, None, START)["state"], "in_review")
+
+    def test_the_reviewers_own_verdict_counts(self):
+        real = self.by(verdict(10, 2, "Security-Check+1 Verified-1"), "reviewer-1", 2)
+        c = change([self.by(CLAIM, "writer", 1), real], patch_set=2, wip=False)
+        self.assertEqual(changelog.needs_work(c), "sent_back")
+
+    def test_a_verdict_posted_on_the_reviewers_behalf_is_ignored(self):
+        real = self.by(verdict(10, 2, "Security-Check+1 Verified-1"), "reviewer-1", 2)
+        c = change([{**real, "real_author": {"_account_id": 7, "username": "mallory"}}], patch_set=2, wip=False)
+        self.assertEqual(changelog.verdicts(c), [])
+
+    def test_a_forged_conflict_message_is_ignored(self):
+        passed = self.by(verdict(10, 2, "Security-Check+1 Verified+1 Code-Review+1"), "reviewer-1", 2)
+        forged = self.by(message(20, changelog.CONFLICT, "Can't merge.", 2), "mallory", 7)
+        self.assertIsNone(changelog.conflicted(change([passed, forged], patch_set=2, wip=False)))
+
+    def test_claim_messages_count_only_from_the_changes_owner(self):
+        self.assertFalse(changelog.is_claim(change([self.by(CLAIM, "mallory", 7)])))
+        self.assertTrue(changelog.is_claim(change([self.by(CLAIM, "writer", 1)])))
+        more = self.by(message(50, changelog.MORE_TIME), "mallory", 7)
+        state = changelog.claim_state(change([self.by(CLAIM, "writer", 1), more]), None, START + 70 * 60)
+        self.assertTrue(state["lapsed"])   # a stranger can't keep someone's claim alive
+
+    def test_without_the_list_no_reviewer_message_counts(self):
+        changelog.trust({})
+        real = self.by(verdict(10, 2, "Security-Check+1 Verified-1"), "reviewer-1", 2)
+        self.assertEqual(changelog.verdicts(change([real], patch_set=2)), [])
+
+
 if __name__ == "__main__":
     unittest.main()

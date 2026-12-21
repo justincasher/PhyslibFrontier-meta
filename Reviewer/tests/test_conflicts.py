@@ -27,6 +27,7 @@ except ImportError:
 
 CFG = tomllib.loads((ROOT / "Reviewer" / "reviewer.toml").read_text()) if PACKAGES else {}
 PASSED = "Security-Check+1 Verified+1 Code-Review+1"
+ME = 1000002   # this reviewer's Gerrit account
 
 
 def verdict(patch_set: int, votes: str = PASSED, minute: int = 0) -> dict:
@@ -39,6 +40,7 @@ def change(messages: list[dict], patch_set: int, claimed: bool = False) -> dict:
               "_revision_number": 1}] if claimed else []
     return {"_number": 79, "project": "PhyslibFrontier", "status": "NEW", "work_in_progress": False,
             "current_revision": "abc", "messages": claim + messages,
+            "labels": {label: {"all": [{"_account_id": ME, "value": 1}]} for label in ("Security-Check", "Verified", "Code-Review")},
             "revisions": {"abc": {"_number": patch_set, "ref": f"refs/changes/79/79/{patch_set}",
                                   "commit": {"message": "Title\n\nTask: question\nQuestion: q\n"}}}}
 
@@ -76,19 +78,32 @@ class FakeRepo:
     def conflicts(self, rev):
         return self.files
 
+    def tip(self):
+        return "main"
+
+    def base(self, rev):
+        return "main"   # made on the latest main: submitted without building it again
+
 
 @unittest.skipUnless(PACKAGES, "needs the reviewer's packages (anthropic)")
 class Flagging(unittest.TestCase):
     def reviewer(self, info, mergeable, files=("PhyslibFrontier.lean",)):
         reviewer = main.Reviewer.__new__(main.Reviewer)
         reviewer.cfg, reviewer.gerrit, reviewer.repo = CFG, FakeGerrit(info, mergeable), FakeRepo(list(files))
-        reviewer.state = mock.Mock(data={})
+        reviewer.state, reviewer.account_id = mock.Mock(data={}), ME
         return reviewer
 
     def test_a_change_that_can_merge_is_submitted(self):
         reviewer = self.reviewer(change([verdict(2)], 2), mergeable=True)
         reviewer._submit(reviewer.gerrit.info)
         self.assertEqual((reviewer.gerrit.submitted, reviewer.gerrit.notes), ([79], []))
+
+    def test_only_a_change_this_reviewer_passed_is_submitted(self):
+        info = change([verdict(2)], 2)
+        info["labels"]["Verified"]["all"] = [{"_account_id": 1000099, "value": 1}]   # another account's +1
+        reviewer = self.reviewer(info, mergeable=True)
+        reviewer._submit(info)
+        self.assertEqual(reviewer.gerrit.submitted, [])
 
     def test_one_that_cant_is_flagged_once_naming_the_files(self):
         info = change([verdict(2)], 2, claimed=True)
@@ -140,6 +155,32 @@ class FindingConflicts(unittest.TestCase):
             repo = sandbox.Repo(str(work), "main")
             repo.fetch("refs/heads/change", 79)
             self.assertEqual(repo.conflicts(repo.git("rev-parse", "refs/review/79").decode().strip()), ["A.lean"])
+
+    def test_a_change_merged_into_main_for_the_merge_test(self):
+        folder = Path(tempfile.mkdtemp())
+        work = folder / "work"
+        run = lambda *args: subprocess.run(["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@x", *args],  # noqa: E731
+                                           check=True, capture_output=True, text=True).stdout.strip()
+        work.mkdir()
+        run("init", "-q", "-b", "main")
+        (work / "A.lean").write_text("a\n")
+        run("add", "-A")
+        run("commit", "-q", "-m", "base")
+        run("checkout", "-q", "-b", "change")
+        (work / "B.lean").write_text("b, the change's\n")
+        run("add", "-A")
+        run("commit", "-q", "-m", "change")
+        run("checkout", "-q", "main")
+        (work / "A.lean").write_text("a, main's\n")
+        run("commit", "-q", "-am", "main")
+        with mock.patch.object(sandbox, "REPO", folder / "bare"):
+            repo = sandbox.Repo(str(work), "main")
+            repo.fetch("refs/heads/change", 79)
+            rev = repo.git("rev-parse", "refs/review/79").decode().strip()
+            merged = repo.merged(rev, "Title\n\nTask: clean-up\n")
+            self.assertEqual(repo.base(merged), repo.tip())
+            self.assertEqual((repo.file(merged, "A.lean"), repo.file(merged, "B.lean")), ("a, main's\n", "b, the change's\n"))
+            self.assertEqual(repo.changed_files(merged), ["B.lean"])   # what the change adds to main
 
 
 if __name__ == "__main__":

@@ -54,12 +54,22 @@ class Gerrit:
         return self.get("changes/?" + urllib.parse.urlencode(params)) or []
 
     def open_changes(self, project: str, branch: str) -> list[dict]:
-        """Open changes that are ready for review, oldest first."""
+        """Open changes that are ready for review, oldest first, with their messages."""
         query = f"status:open project:{project} branch:{branch} -is:wip -is:private"
         params = [("q", query), ("o", "CURRENT_REVISION"), ("o", "CURRENT_COMMIT"), ("o", "DETAILED_ACCOUNTS"),
-                  ("n", "100")]
+                  ("o", "MESSAGES"), ("n", "100")]
         changes = self.get("changes/?" + urllib.parse.urlencode(params)) or []
         return sorted(changes, key=lambda change: change["updated"])
+
+    def group_members(self, group: str) -> list[dict]:
+        """The accounts in a Gerrit group, with those of the groups in it; empty if this account can't
+        see the group."""
+        try:
+            return self.get(f"groups/{urllib.parse.quote(group, safe='')}/members/?recursive") or []
+        except GerritError as error:
+            if error.status in (403, 404):
+                return []
+            raise
 
     @staticmethod
     def change_id(change: dict) -> str:

@@ -11,8 +11,11 @@ with "on a key from @<login>", shown on the change and on the Arena's Workflow p
 
 For each review, a reviewer server asks for one key (`lease`) of the providers it names (a change
 already reviewed by one provider's model gets only that provider's keys): the change's author's own
-key if they have one free today, else one at random among those open to anyone. The Arena counts
-the review against that key's daily limit and sends the server that key's ciphertext. The server
+key if they have one free today, else one at random among those open to anyone. The author is
+whoever uploaded the patch set (its Gerrit username, their GitHub login). Keys open to anyone review
+at most `anyone_daily_per_author` patch sets a day by one author (reviewer.toml's [reviewer_keys],
+20 by default), so one account uploading patch set after patch set can't spend everyone's keys. The
+Arena counts the review against that key's daily limit and sends the server that key's ciphertext. The server
 then reports how it went (`report`): working, refused by the provider, out of credit, rate limited,
 or unreadable. Each lease is recorded as a use of the key, with the change and patch set it was for
 (`reviewer_key_uses`), and dropped again if the report says the key wasn't used after all;
@@ -34,6 +37,7 @@ import random
 import re
 import sqlite3
 import time
+import tomllib
 from contextlib import closing
 from pathlib import Path
 
@@ -63,6 +67,7 @@ STATES = {"working": 0, "invalid": None, "unreadable": None, "out_of_credit": 6 
           "rate_limited": 3600, "error": 3600}
 MAX_PER_PERSON = 5
 MAX_DAILY = 500
+ANYONE_PER_AUTHOR = 20   # patch sets a day one author may have reviewed on keys open to anyone (the default)
 CIPHERTEXT_BYTES = (1 + 32 + 1088 + 12 + 16 + 20, 1 + 32 + 1088 + 12 + 16 + 400)
 
 SCHEMA = """
@@ -96,9 +101,16 @@ CREATE TABLE IF NOT EXISTS reviewer_key_uses (
     key TEXT NOT NULL,
     at REAL NOT NULL,
     change INTEGER NOT NULL,          -- the change and patch set it was leased to review
-    patch_set INTEGER
+    patch_set INTEGER,
+    author TEXT                       -- whose patch set, when the key was open to anyone (counted below)
 );
 CREATE INDEX IF NOT EXISTS reviewer_key_uses_key ON reviewer_key_uses (key, at);
+CREATE TABLE IF NOT EXISTS reviewer_key_author_days (
+    author TEXT NOT NULL,             -- lowercased Gerrit username of the patch set's uploader
+    day TEXT NOT NULL,
+    reviews INTEGER NOT NULL,         -- reviews of their patch sets on keys open to anyone that day
+    PRIMARY KEY (author, day)
+);
 """
 USES_SHOWN = 100   # the latest uses of a key its owner sees (and the Arena keeps)
 
@@ -120,6 +132,15 @@ class ReviewerKeys:
             if "named" not in {row[1] for row in conn.execute("PRAGMA table_info(reviewer_keys)")}:
                 # Keys added before naming was a choice: their owners didn't agree to be named.
                 conn.execute("ALTER TABLE reviewer_keys ADD COLUMN named INTEGER NOT NULL DEFAULT 0")
+            if "author" not in {row[1] for row in conn.execute("PRAGMA table_info(reviewer_key_uses)")}:
+                conn.execute("ALTER TABLE reviewer_key_uses ADD COLUMN author TEXT")
+        self.anyone_per_author = ANYONE_PER_AUTHOR
+        try:
+            with (reviewer_dir / "reviewer.toml").open("rb") as f:
+                self.anyone_per_author = int(tomllib.load(f).get("reviewer_keys", {}).get(
+                    "anyone_daily_per_author", ANYONE_PER_AUTHOR))
+        except (OSError, TypeError, ValueError, tomllib.TOMLDecodeError):
+            pass
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.database, timeout=10)
@@ -284,9 +305,11 @@ class ReviewerKeys:
     def lease(self, server_id: str, change_owner: object, providers: object = None, change: object = None,
               patch_set: object = None) -> dict | None:
         """A key of one of `providers` for reviewing `change` (its patch set `patch_set`), by `change_owner`
-        (their Gerrit username, which is their GitHub login): their own first, else one open to anyone, at
-        random. Counts the review against it, and records the use for its owner to see (`use`, which the
-        server's report names). A server that names no providers predates OpenAI keys: Anthropic only."""
+        (their Gerrit username, which is their GitHub login, as the uploader of that patch set): their own
+        first, else one open to anyone, at random, while they have had fewer than `anyone_per_author`
+        reviews on such keys today. Counts the review against it, and records the use for its owner to see
+        (`use`, which the server's report names). A server that names no providers predates OpenAI keys:
+        Anthropic only."""
         if not isinstance(change_owner, str):
             change_owner = ""
         change = change if type(change) is int and change > 0 else None
@@ -305,18 +328,27 @@ class ReviewerKeys:
             usable = [r for r in rows if r["provider"] in providers and self._usable(r)
                       and json.loads(r["ciphertexts"]).get(server_id)]
             own = [r for r in usable if change_owner and r["owner"].lower() == change_owner.lower()]
+            author = None if own else change_owner.lower()   # counted only on keys open to anyone
+            if author is not None:
+                row = conn.execute("SELECT reviews FROM reviewer_key_author_days WHERE author = ? AND day = ?",
+                                   (author, day)).fetchone()
+                if row is not None and row["reviews"] >= self.anyone_per_author:
+                    return None
             pool = own or [r for r in usable if r["scope"] == "anyone"]
             if not pool:
                 return None
             chosen = random.choice(pool)
+            if author is not None:
+                conn.execute("INSERT INTO reviewer_key_author_days VALUES (?, ?, 1) ON CONFLICT (author, day) DO UPDATE "
+                             "SET reviews = reviews + 1", (author, day))
             conn.execute("INSERT INTO reviewer_key_days VALUES (?, ?, 1) ON CONFLICT (key, day) DO UPDATE SET "
                          "reviews = reviews + 1", (chosen["id"], day))
             conn.execute("UPDATE reviewer_keys SET last_used = ?, total_reviews = total_reviews + 1 WHERE id = ?",
                          (now, chosen["id"]))
             use = None
             if change is not None:
-                use = conn.execute("INSERT INTO reviewer_key_uses (key, at, change, patch_set) VALUES (?, ?, ?, ?)",
-                                   (chosen["id"], now, change, patch_set)).lastrowid
+                use = conn.execute("INSERT INTO reviewer_key_uses (key, at, change, patch_set, author) "
+                                   "VALUES (?, ?, ?, ?, ?)", (chosen["id"], now, change, patch_set, author)).lastrowid
                 conn.execute("DELETE FROM reviewer_key_uses WHERE key = ? AND id NOT IN (SELECT id FROM reviewer_key_uses "
                              "WHERE key = ? ORDER BY at DESC, id DESC LIMIT ?)", (chosen["id"], chosen["id"], USES_SHOWN))
         return {"id": chosen["id"], "owner": chosen["owner"], "scope": chosen["scope"], "provider": chosen["provider"],
@@ -342,5 +374,10 @@ class ReviewerKeys:
                              (key_id, today(self.clock())))
                 conn.execute("UPDATE reviewer_keys SET total_reviews = MAX(0, total_reviews - 1) WHERE id = ?", (key_id,))
                 if type(payload.get("use")) is int:   # not a use after all: off its owner's list
+                    used = conn.execute("SELECT author, at FROM reviewer_key_uses WHERE id = ? AND key = ?",
+                                        (payload["use"], key_id)).fetchone()
+                    if used is not None and used["author"] is not None:   # nor against its author's daily count
+                        conn.execute("UPDATE reviewer_key_author_days SET reviews = MAX(0, reviews - 1) "
+                                     "WHERE author = ? AND day = ?", (used["author"], today(used["at"])))
                     conn.execute("DELETE FROM reviewer_key_uses WHERE id = ? AND key = ?", (payload["use"], key_id))
         return True

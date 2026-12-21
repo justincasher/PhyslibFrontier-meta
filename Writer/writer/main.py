@@ -849,6 +849,7 @@ def main() -> int:
         set_model(cfg, args.agent or cfg["agent"].get("backend", "auto"), args.model)
     reviewer_cfg = load_toml(META / "Reviewer" / "reviewer.toml")
     reviewer_cfg_cache["cfg"] = reviewer_cfg
+    changelog.trust(reviewer_cfg)   # the reviewer's messages count only from the reviewer servers
     tasks = load_toml(WRITER / "tasks.toml").get("writer-task", {})
 
     core = cfg["core"]

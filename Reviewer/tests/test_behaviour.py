@@ -25,6 +25,7 @@ try:
     import changelog
     import main
     import reviewer_keys
+    import sandbox
     import static_checks
     LOADED = True
 except ImportError:
@@ -69,13 +70,16 @@ def reviewer(world):
 
 def setup(world):
     world.messages = []
+    if LOADED:
+        changelog._reviewer_accounts = None   # every message counts, until a scenario trusts reviewer.toml
 
 
 # ------------------------------------------------------------ what a change may touch
 
 def commit(world, message_text, files):
     world.commit, world.files = message_text, files
-    world.statuses = []
+    world.statuses, world.deleted = [], []
+    world.__dict__.setdefault("on_main", {})   # goals' Status files on main
 
 
 GOAL_FOLDER = {"question": "Questions", "direction": "Directions", "paper": "Papers"}
@@ -107,6 +111,14 @@ def removes_question(world, item):
     commit(world, f"Title\n\nTask: remove-question\nQuestion: {item}\n",
            [f"Questions/{item}/Question.md", f"Questions/{item}/Status"])
     world.statuses = [(f"Questions/{item}/Status", None)]
+
+
+@steps.step('a maintainer removes the question "{item}" on PhyslibArena, with its evidence')
+def removes_question_evidence(world, item):
+    files = [f"Questions/{item}/Question.md", f"Questions/{item}/Evidence/Challenge.lean",
+             f"Questions/{item}/Evidence/Solution.lean"]
+    commit(world, f"Title\n\nTask: remove-question\nQuestion: {item}\n", files)
+    world.deleted = files
 
 
 @steps.step("it fails, saying only a maintainer can reopen it")
@@ -149,9 +161,42 @@ def check_touches(world):
     ids = main.TASK_LINE.findall(world.commit)
     task_id = ids[-1] if ids else None
     task = TASKS.get(task_id) if task_id else None
+    kind = (task or {}).get("works_on")
+    line = {"question": main.QUESTION_LINE, "direction": main.DIRECTION_LINE, "paper": main.PAPER_LINE}.get(kind)
+    item = main.last(line, world.commit) if line else None
     world.problem = main.old_names_problem(task_id, world.commit, world.files) \
         or main.permission_problem(task, task_id, world.commit, world.files) \
-        or main.status_problem(task, world.statuses)
+        or main.status_problem(task, world.statuses) \
+        or main.finished_problem(task, kind, item, world.on_main.get(item)) \
+        or main.comparator_problem(task, world.deleted)
+
+
+@steps.step('the {kind} "{item}" is finished on main')
+def finished_on_main(world, kind, item):
+    world.on_main = {item: "finished\n"}
+
+
+@steps.step('a change for the question "{question}" that deletes "{path}"')
+def deletes_file(world, question, path):
+    commit(world, f"Title\n\nTask: question\nQuestion: {question}\n", [path])
+    world.deleted = [path]
+
+
+@steps.step('a maintainer edits the question "{item}" on PhyslibArena')
+def arena_edits(world, item):
+    commit(world, f"Title\n\nTask: edit-question\nQuestion: {item}\nApproved-by: alice\n",
+           [f"Questions/{item}/Question.md"])
+
+
+@steps.step("it fails, saying the question is finished")
+def says_finished(world):
+    assert world.problem and "is finished" in world.problem and "Only a maintainer can reopen it" in world.problem, \
+        world.problem
+
+
+@steps.step("it fails, saying only a maintainer can delete it")
+def says_only_maintainer_deletes(world):
+    assert world.problem and "only a maintainer can" in world.problem and "deletes" in world.problem, world.problem
 
 
 @steps.step("it fails, saying the commit must name a task")
@@ -183,6 +228,32 @@ def nothing_wrong(world):
 @steps.step('a clean-up change that changes "{first}" and "{second}"')
 def clean_up(world, first, second):
     commit(world, "Title\n\nTask: clean-up\n", [first, second])
+
+
+@steps.step('PhyslibArena\'s change adding the question "{item}", approved by a maintainer')
+def arena_change(world, item):
+    commit(world, f"Add question {item}\n\nTask: add-question\nQuestion: {item}\nApproved-by: alice\n",
+           [f"Questions/{item}/Question.md"])
+    arena = {"_account_id": 1000050, "username": CFG["arena"]["account"]}
+    world.change = change([], task=f"Task: add-question\nQuestion: {item}")
+    world.change["owner"] = arena
+    world.change["revisions"]["abc"]["uploader"] = arena
+
+
+@steps.step("someone else uploaded its latest patch set")
+def someone_else_uploaded(world):
+    world.change["revisions"]["abc"]["uploader"] = {"_account_id": 1000099, "username": "mallory"}
+
+
+@steps.step("the reviewer checks it came from PhyslibArena")
+def check_arena(world):
+    world.problem = reviewer(world)._arena_problem(world.change, "abc", world.commit, world.files,
+                                                    TASKS["add-question"])
+
+
+@steps.step("it fails, saying only PhyslibArena's account uploads these changes")
+def only_arena(world):
+    assert world.problem and f"only its account `{CFG['arena']['account']}` uploads" in world.problem, world.problem
 
 
 @steps.step("the reviewer checks which question's evidence it cleans up")
@@ -263,6 +334,43 @@ def sent_back_times(world, n):
     world.change, world.now = change(found, int(n) + 1, claimed=True), 100
 
 
+def trusting(world):
+    """Read the change's log as the reviewer does: the claim is its owner's."""
+    changelog.trust(CFG)
+    for m in world.change["messages"]:
+        if m["tag"] == changelog.CLAIM:
+            m["author"] = {"_account_id": AUTHOR, "username": "writer"}
+
+
+@steps.step("someone else posted a verdict passing it, tagged as the reviewer's")
+def forged_verdict(world):
+    trusting(world)
+    world.change["messages"].append({**verdict(40, 2, PASSED), "author": {"_account_id": 1000099, "username": "mallory"}})
+
+
+@steps.step("the reviewer server posted a verdict sending it back")
+def real_verdict(world):
+    trusting(world)
+    world.change["messages"].append({**verdict(40, 2, SENT_BACK), "author": {"_account_id": ME, "username": "reviewer-1"}})
+
+
+@steps.step("someone else asked for more time on it")
+def forged_more_time(world):
+    trusting(world)
+    world.change["messages"].append({**message(45, changelog.MORE_TIME), "author": {"_account_id": 1000099,
+                                                                                  "username": "mallory"}})
+
+
+@steps.step("the change has no verdict")
+def no_verdict(world):
+    assert changelog.verdicts(world.change) == [], changelog.verdicts(world.change)
+
+
+@steps.step("its writer has it to revise")
+def to_revise(world):
+    assert changelog.needs_work(world.change) == "sent_back", world.change
+
+
 @steps.step("the claim is out of revisions")
 def out_of_revisions(world):
     assert state(world)["state"] == "out_of_revisions", state(world)
@@ -290,10 +398,27 @@ class FakeGerrit:
         return True
 
 
+def my_votes(account: int = ME) -> dict:
+    return {label: {"all": [{"_account_id": account, "value": 1}]} for label in ("Security-Check", "Verified", "Code-Review")}
+
+
+def step_result(name: str, passed: bool, log_tail: str = ""):
+    return sandbox.Step(name, passed, False, log_tail)
+
+
 def merging(world, info):
+    info["labels"] = my_votes()
     world.reviewer = reviewer(world)
     world.reviewer.gerrit = FakeGerrit(info)
-    world.reviewer.repo = mock.Mock(conflicts=lambda rev: world.conflicting)
+    world.reviewer.repo = mock.Mock(conflicts=lambda rev: world.conflicting, tip=lambda: "main",
+                                    base=lambda rev: "main", merged=lambda rev, text: "merged",
+                                    **{"git.return_value": b"Title\n\nTask: question\nQuestion: q\n"})
+    world.reviewer.state = mock.Mock(data={"dependencies": ["deps"], "main_build": {"commit": "main", "key": "deps"}})
+    world.reviewer.tasks = TASKS
+    world.reviewer.refresh_main_build = lambda download=False: None
+    world.reviewer.sandbox = mock.Mock(**{"dependencies.return_value": ("volume", None)})
+    world.reviewer.sandbox.ci.side_effect = lambda volume, logs, main_build=False: world.ci_steps
+    world.ci_steps = [step_result("build", True)]
     world.conflicting = []
 
 
@@ -305,6 +430,51 @@ def passed(world):
 @steps.step("a change that passed review and has had {n} updates since")
 def passed_updated(world, n):
     merging(world, change([verdict(10 + k, k, PASSED) for k in range(2, int(n) + 3)], int(n) + 2))
+
+
+@steps.step("its votes are another account's, not this reviewer's")
+def others_votes(world):
+    world.reviewer.gerrit.info["labels"] = my_votes(1000099)
+
+
+@steps.step("it was made on an older main")
+def older_main(world):
+    world.reviewer.repo.base = lambda rev: "older"
+
+
+@steps.step("merged into the latest main, it builds and passes CI")
+def merged_passes(world):
+    world.ci_steps = [step_result("build", True), step_result("20-style", True)]
+
+
+@steps.step("merged into the latest main, it no longer builds")
+def merged_fails(world):
+    world.ci_steps = [step_result("build", False, "error: unknown identifier 'oldName'")]
+
+
+@steps.step("main itself doesn't build")
+def main_broken(world):
+    world.reviewer.state.data.update(main_build_failed="main", main_build={"commit": "before", "key": "deps"})
+
+
+def submit_on_main(world):
+    with mock.patch.object(main, "dependency_files", return_value={}), \
+            mock.patch.object(main, "dependency_key", return_value="deps"):
+        world.reviewer._submit(world.reviewer.gerrit.info)
+
+
+@steps.step("the reviewer says it can't merge, as it no longer builds with main")
+def says_no_longer_builds(world):
+    notes = world.reviewer.gerrit.notes
+    assert len(notes) == 1 and "no longer passes CI" in notes[0] and "unknown identifier" in notes[0], notes
+    assert changelog.needs_work(world.reviewer.gerrit.info) == "conflict"
+
+
+@steps.step("the reviewer says it waits until main builds again")
+def says_waits(world):
+    notes = world.reviewer.gerrit.notes
+    assert len(notes) == 1 and "doesn't build" in notes[0] and "once `main` builds again" in notes[0], notes
+    assert changelog.needs_work(world.reviewer.gerrit.info) is None
 
 
 @steps.step("Gerrit can merge it")
@@ -319,7 +489,7 @@ def cant_merge(world, path):
 
 @steps.step("the reviewer tries to submit it")
 def submit(world):
-    world.reviewer._submit(world.reviewer.gerrit.info)
+    submit_on_main(world)
 
 
 @steps.step("the reviewer tries to submit it twice")
@@ -374,6 +544,198 @@ def left(world, revisions, updates):
 def abandons_out_of_updates(world):
     why = world.reviewer._unclaimed_problem(world.reviewer.gerrit.info, changelog.settings(CFG))
     assert why and "had all 4 updates" in why, why
+
+
+# ------------------------------------------------------------ when the reviewer can't finish
+
+MAINTAINER = 1000020
+
+
+def retrying(world, change_):
+    world.reviewer = reviewer(world)
+    world.reviewer.state = mock.Mock(data={"reviewed": {}, "attempts": {}, "rechecks": []})
+    world.reviewer.ai, world.posted, world.change = None, [], change_
+    world.reviewer._post = lambda c, rev, labels, text, comments, trailer="": world.posted.append((labels, text))
+    world.reviewer._mark_reviewed = lambda rev, result: world.reviewer.state.data["reviewed"].__setitem__(rev, result)
+
+
+@steps.step("a change whose review is cut short because downloading its dependencies failed")
+def cut_short(world):
+    retrying(world, change([], 1))
+
+    def review(c):
+        raise main.InfraError("downloading its dependencies failed")
+    world.reviewer.review = review
+
+
+@steps.step("the reviewer reviews it")
+def reviews_once(world):
+    with mock.patch.object(main.time, "time", return_value=START), mock.patch.object(main.traceback, "print_exc"):
+        world.reviewer.review_with_retries(world.change)
+
+
+@steps.step("the reviewer reviews it {n} times")
+def reviews_times(world, n):
+    for _ in range(int(n)):
+        reviews_once(world)
+
+
+@steps.step("nothing is posted on the change")
+def nothing_posted(world):
+    assert world.posted == [], world.posted
+
+
+@steps.step("it is tried again after {n} minutes, and not before")
+def tried_again_after(world, n):
+    with mock.patch.object(main.time, "time", return_value=START + int(n) * 60 - 1):
+        assert world.reviewer._retry_later("abc")
+    with mock.patch.object(main.time, "time", return_value=START + int(n) * 60):
+        assert not world.reviewer._retry_later("abc")
+
+
+@steps.step("it says, with no vote, that the problem is on the reviewer's side and a person needs to look")
+def gave_up(world):
+    assert len(world.posted) == 1, world.posted
+    labels, text = world.posted[0]
+    assert labels == {} and "reviewer's side, not the change's" in text and "person needs to look" in text, text
+    assert "`recheck`" in text, text
+
+
+@steps.step("a sandbox step that Docker couldn't start")
+def docker_fails(world):
+    world.box = main.Sandbox.__new__(main.Sandbox)
+    world.box.cfg, world.box.image, world.box.runtime, world.box.prefix = CFG, "image", "runsc", "p"
+    world.log = Path(__import__("tempfile").mkdtemp()) / "build.log"
+
+    def run(args, stdout=None, **kwargs):
+        stdout.write(b"docker: Error response from daemon: failed to create task.\n")
+        return mock.Mock(returncode=125)
+    world.run = run
+
+
+@steps.step("the step runs")
+def step_runs(world):
+    with mock.patch.object(main.subprocess, "run", world.run):
+        try:
+            world.box._step("build", ["lake", "build"], mounts=[], network="none", workdir="/work",
+                            timeout_minutes=1, log=world.log)
+            world.error = None
+        except main.InfraError as error:
+            world.error = error
+
+
+@steps.step("the review is cut short by a problem on the reviewer's side")
+def infra_error(world):
+    assert isinstance(world.error, main.InfraError) and isinstance(world.error, main.INFRA_ERRORS), world.error
+
+
+def looked_at(world, votes):
+    retrying(world, change([verdict(10, 1, votes)], 1))
+    world.change["owner"]["username"] = "writer"
+    world.reviewer.state.data["reviewed"]["abc"] = "gave up"
+    world.reviewer.gerrit = mock.Mock(**{"group_members.side_effect": lambda group: [
+        {"_account_id": MAINTAINER, "username": "maintainer"}] if group == "Certified Reviewers" else []})
+
+
+@steps.step("a change the reviewer gave up on")
+def gave_up_on(world):
+    looked_at(world, "")
+
+
+@steps.step("a change the reviewer sent back")
+def sent_back_one(world):
+    looked_at(world, SENT_BACK)
+
+
+def commented(world, account, text, minutes=20):
+    world.change["messages"].append({**message(minutes, None, f"Patch Set 1:\n\n{text}", 1, account),
+                                     "id": f"m{len(world.change['messages'])}"})
+
+
+@steps.step('a member of Certified Reviewers commented "{text}" on it')
+def maintainer_commented(world, text):
+    commented(world, MAINTAINER, text)
+
+
+@steps.step('a member of Certified Reviewers had commented "{text}" on it before that')
+def maintainer_commented_before(world, text):
+    commented(world, MAINTAINER, text, minutes=5)
+
+
+@steps.step('the change\'s owner commented "{text}" on it')
+def owner_commented(world, text):
+    commented(world, AUTHOR, text)
+
+
+@steps.step("the reviewer looks at the change")
+def looks(world):
+    world.rechecked = 0
+    world.reviewer.recheck(world.change)
+    if "abc" not in world.reviewer.state.data["reviewed"]:
+        world.rechecked += 1
+        world.reviewer.state.data["reviewed"]["abc"] = "reviewed again"
+
+
+@steps.step("the reviewer looks at the change twice")
+def looks_twice(world):
+    looks(world)
+    first = world.rechecked
+    looks(world)
+    world.rechecked += first
+
+
+@steps.step("the patch set is reviewed again, once")
+def reviewed_again(world):
+    assert world.rechecked == 1, world.rechecked
+
+
+@steps.step("the patch set isn't reviewed again")
+def not_again(world):
+    assert world.rechecked == 0, world.rechecked
+
+
+# ------------------------------------------------------------ stopping
+
+@steps.step("two changes waiting for review")
+def two_waiting(world):
+    first, second = change([], 1), change([], 1)
+    second["_number"], second["current_revision"] = 80, "def"
+    world.waiting, world.finished = [first, second], []
+
+
+@steps.step("the reviewer is asked to stop during the first one's review")
+def stop_during_first(world):
+    def review(c):
+        main.ask_to_stop(main.signal.SIGTERM, None)   # as Docker does, while the review runs
+        world.finished.append(c["_number"])
+    world.review = review
+
+
+@steps.step("the reviewer runs")
+def runs(world):
+    r = reviewer(world)
+    r.state = mock.Mock(data={"reviewed": {}, "attempts": {}, "rechecks": []})
+    r.gerrit = mock.Mock(**{"get.return_value": {"_account_id": ME, "username": "reviewer-1"},
+                            "open_changes.return_value": world.waiting})
+    r.sandbox, r.keys = mock.Mock(runtime="runsc"), mock.Mock()
+    r.abandon_stale = r.keep_claims = r.submit_approved = r.refresh_main_build = lambda *a, **k: None
+    r.recheck, r.choose_key, r.review_with_retries = (lambda c: None), (lambda c: True), world.review
+    main.STOP["asked"] = False
+    try:
+        with mock.patch.object(main.handbooks, "refresh_physlib"), mock.patch.object(main.signal, "signal"):
+            r.run_forever()
+    finally:
+        main.STOP["asked"] = False
+
+
+@steps.step("it finishes reviewing the first change")
+def finished_first(world):
+    assert world.finished[:1] == [79], world.finished
+
+
+@steps.step("it stops without starting on the second")
+def not_second(world):
+    assert world.finished == [79], world.finished
 
 
 # ------------------------------------------------------------ reviewer keys
@@ -478,6 +840,26 @@ def refuses_key(world):
     assert reports and reports[0]["id"] == "k1" and reports[0]["used"] is False, world.requests
 
 
+@steps.step("alice's change, whose latest patch set bob uploaded")
+def bobs_patch_set(world):
+    world.change = change([], 2)
+    world.change["owner"] = {"_account_id": AUTHOR, "username": "alice"}
+    world.change["revisions"]["abc"]["uploader"] = {"_account_id": 1000011, "username": "bob"}
+
+
+@steps.step("the reviewer chooses a key for it")
+def chooses_key(world):
+    r = reviewer(world)
+    r.keys, r.reviewed_by = mock.Mock(**{"lease.return_value": None}), lambda c: None
+    r.choose_key(world.change)
+    world.lease_args = r.keys.lease.call_args
+
+
+@steps.step("it asks the Arena for a key for bob's patch set, not alice's")
+def asked_for_bob(world):
+    assert world.lease_args.args[:2] == (79, "bob"), world.lease_args
+
+
 @steps.step("the Arena has a key for anyone's changes")
 def arena_has_key(world):
     world.requests = []
@@ -520,7 +902,8 @@ def answered_on(world, named):
     world.reviewer.ai.keys.run.return_value = {"decision": "pass", "reason": "fine"}
     world.reviewer.ai.security_review("prompt", "change")
     world.posted = []
-    world.reviewer._post = lambda change_, rev, labels, text, comments: world.posted.append(text)
+    world.reviewer._post = lambda change_, rev, labels, text, comments, trailer="": world.posted.append(
+        f"{text}\n\n{trailer}")
     world.reviewer._mark_reviewed = lambda rev, result: None
 
 
@@ -602,13 +985,47 @@ def model_answered(world):
     world.reviewer = reviewer(world)
     world.reviewer.ai = mock.Mock(answered=True, provider="anthropic", **{"credit.return_value": ""})
     world.posted = []
-    world.reviewer._post = lambda change_, rev, labels, text, comments: world.posted.append(text)
+    world.reviewer._post = lambda change_, rev, labels, text, comments, trailer="": world.posted.append(
+        f"{text}\n\n{trailer}")
     world.reviewer._mark_reviewed = lambda rev, result: None
 
 
 @steps.step("the reviewer posts its verdict")
 def posts(world):
-    world.reviewer._finish({"_number": 79}, "abc", {"Security-Check": 1}, "Security check: passed.", {})
+    with mock.patch.dict(main.os.environ, getattr(world, "env", {})), \
+            mock.patch.object(main, "REVIEWS", getattr(world, "records", Path("/nonexistent"))):
+        world.reviewer._finish({"_number": 79}, "abc", {"Security-Check": 1}, "Security check: passed.", {})
+
+
+@steps.step('the reviewer runs PhyslibFrontier-meta at commit "{commit}"')
+def meta_commit(world, commit):
+    world.env = {"META_COMMIT": commit}
+
+
+@steps.step('the verdict says "{line}", just before naming the model')
+def says_rules(world, line):
+    lines = world.posted[0].splitlines()
+    assert lines[-2] == line and lines[-1].startswith("AI reviewer: "), lines
+
+
+@steps.step('a review whose security check blocked the change, saying "{reason}"')
+def blocked_review(world, reason):
+    model_answered(world)
+    world.records = Path(__import__("tempfile").mkdtemp())
+    world.reviewer.record = {"change": 79, "patch_set": 1, "seconds": {},
+                             "security": {"decision": "block", "reason": reason}}
+    world.reason = reason
+
+
+@steps.step("the review's record on the server holds that reason")
+def record_holds(world):
+    record = __import__("json").loads((world.records / "79-1.json").read_text())
+    assert record["security"]["reason"] == world.reason and record["model"] == CFG["ai"]["model"], record
+
+
+@steps.step("the verdict doesn't")
+def verdict_doesnt(world):
+    assert world.reason not in world.posted[0], world.posted
 
 
 @steps.step("the verdict ends by naming the model")
@@ -684,6 +1101,23 @@ def run_static(world):
 def static_fails(world, what):
     assert any(what in problem for problem in world.found), world.found
     assert "nothing of it was built" in static_checks.report(world.found)
+
+
+@steps.step('a change whose Lean file contains "{text}", as git holds it')
+def lean_in_git(world, text):
+    path = "PhyslibFrontier/Mechanics/Oscillator.lean"
+    world.repo = mock.Mock(base=lambda rev: "base",
+                           entry=lambda rev, p: ("100644", (ORDINARY_LEAN + text + "\n").encode())
+                           if (rev, p) == ("abc", path) else None)
+    world.files = [path]
+
+
+@steps.step("the reviewer checks it before the AI security check")
+def static_before_ai(world):
+    r = reviewer(world)
+    r.repo = world.repo
+    world.problem = r._static_problem("abc", world.files, "Title\n\nTask: question\nQuestion: q\n", "question")
+    world.found = [world.problem] if world.problem else []
 
 
 @steps.step("the static security checks find nothing")
