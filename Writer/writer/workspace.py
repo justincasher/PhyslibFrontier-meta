@@ -5,7 +5,11 @@ it may have been written by code the agent ran. So the writer:
 
 - keeps git's own folder outside the workspace and always names it, so a
   `.git` planted in the workspace is never used;
-- turns off git hooks and fsmonitor for every git command;
+- removes every `.git` from the workspace before a git command reads it, so
+  git never takes a folder for a repository of its own (whose settings, such
+  as a filter, it would run), and never looks into submodules;
+- turns off git hooks and fsmonitor for every git command, and runs git
+  without this computer's or your own git settings (such as git-lfs's filters);
 - refuses to read or write any path that leads outside the workspace, for
   example through a symlink.
 """
@@ -26,7 +30,41 @@ GIT_SAFETY = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
               "-c", "protocol.https.allow=always", "-c", "protocol.http.allow=always",
               # Don't let a system credential helper (keychain, store) keep the
               # Gerrit password outside Writer/secrets.
-              "-c", "credential.helper="]
+              "-c", "credential.helper=",
+              # Never look into a repository inside the workspace (it would run with that one's settings).
+              "-c", "diff.ignoreSubmodules=all", "-c", "submodule.recurse=false",
+              "-c", "status.submoduleSummary=false"]
+# The git commands that read the work tree: before each, any `.git` planted in the workspace is removed.
+WORK_TREE_COMMANDS = {"add", "checkout", "cherry-pick", "clean", "commit", "diff", "ls-files", "reset", "status"}
+GITLINK = "160000"   # the mode git gives a repository inside the work tree (a submodule)
+
+
+def git_env(extra: dict | None = None) -> dict:
+    """The environment for every git command: no prompts, and none of the system's or your own git settings
+    (only the -c settings above and those of the writer's own git folder apply)."""
+    return {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+            **(extra or {})}
+
+
+def _subcommand(args: tuple[str, ...]) -> str:
+    """The git command in `args`, after any `-c name=value` options."""
+    index = 0
+    while index < len(args) and args[index] == "-c":
+        index += 2
+    return args[index] if index < len(args) else ""
+
+
+def _remove(path: Path) -> None:
+    """Remove a file, link or folder, without following links, also from folders made unwritable."""
+    if path.is_symlink() or not path.is_dir():
+        path.unlink()
+        return
+    os.chmod(path, 0o700)
+    for folder, dirs, _ in os.walk(path):   # top down: each folder is made readable before it is read
+        for name in dirs:
+            if not os.path.islink(os.path.join(folder, name)):
+                os.chmod(os.path.join(folder, name), 0o700)
+    shutil.rmtree(path)
 
 
 ROOT_FILE = "PhyslibFrontier.lean"   # imports every library file, sorted (Reviewer/CI-scripts/40-root-imports)
@@ -86,12 +124,29 @@ class Workspace:
         self.data = data
 
     def git(self, *args: str, stdin: str | None = None, env: dict | None = None) -> str:
-        result = subprocess.run(
-            ["git", *GIT_SAFETY, f"--git-dir={self.git_dir}", f"--work-tree={self.root}", *args],
-            input=stdin, capture_output=True, text=True, env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})})
+        result = self._run_git(*args, stdin=stdin, env=env)
         if result.returncode != 0:
-            raise RuntimeError(f"git {args[0]} failed: {result.stderr.strip()}")
+            raise RuntimeError(f"git {_subcommand(args)} failed: {result.stderr.strip()}")
         return result.stdout
+
+    def _run_git(self, *args: str, stdin: str | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
+        if _subcommand(args) in WORK_TREE_COMMANDS:
+            self.remove_planted_git()
+        return subprocess.run(["git", *GIT_SAFETY, f"--git-dir={self.git_dir}", f"--work-tree={self.root}", *args],
+                              input=stdin, capture_output=True, text=True, env=git_env(env))
+
+    def remove_planted_git(self) -> None:
+        """Remove every entry named `.git` (a folder, file or link, in any case) from the workspace. Code run
+        in the sandbox can write one anywhere, and git would take its folder for a repository of its own and
+        run git there, with that repository's settings. The build's `.lake`, which git ignores, is left as
+        it is."""
+        for folder, dirs, files in os.walk(self.root):
+            if Path(folder) == self.root and ".lake" in dirs:
+                dirs.remove(".lake")
+            for name in [*dirs, *files]:
+                if name.lower() == ".git":
+                    _remove(Path(folder) / name)
+            dirs[:] = [name for name in dirs if name.lower() != ".git"]
 
     # ------------------------------------------------------------ starting a run
 
@@ -101,12 +156,7 @@ class Workspace:
         if not (self.git_dir / "HEAD").exists():
             self.git("init", "-q")
         self.git("fetch", "-q", "--no-tags", url, f"+refs/heads/{branch}:refs/remotes/core/{branch}")
-        planted = self.root / ".git"
-        if planted.is_symlink() or planted.is_file():
-            planted.unlink()
-        elif planted.is_dir():
-            shutil.rmtree(planted)
-        self.git("checkout", "-q", "-f", "--detach", f"core/{branch}")
+        self.git("checkout", "-q", "-f", "--detach", f"core/{branch}")   # removes any `.git` planted first
         # Remove everything git doesn't track, except ignored files such as .lake, the build.
         self.git("clean", "-q", "-ffd")
         return self.git("rev-parse", "HEAD").strip()
@@ -146,9 +196,7 @@ class Workspace:
         old_base = self.git("rev-parse", f"{head}~1").strip()
         self.git("checkout", "-q", "-f", "--detach", new_base)
         self.git("clean", "-q", "-ffd")
-        subprocess.run(["git", *GIT_SAFETY, *IDENTITY, f"--git-dir={self.git_dir}", f"--work-tree={self.root}",
-                        "cherry-pick", "--no-commit", "--allow-empty", head], capture_output=True, text=True,
-                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        self._run_git(*IDENTITY, "cherry-pick", "--no-commit", "--allow-empty", head)   # conflicts are expected
         conflicts = sorted(filter(None, self.git("diff", "--name-only", "--diff-filter=U").splitlines()))
         resolved = False
         if ROOT_FILE in conflicts:
@@ -203,13 +251,22 @@ class Workspace:
     # ------------------------------------------------------------ what changed
 
     def changes(self, base: str) -> tuple[list[str], list[str]]:
-        """The files changed since `base`: (added or modified, deleted)."""
+        """The files changed since `base`: (added or modified, deleted). Refuses a repository inside the
+        project (a submodule), which the writer never uploads."""
         self.git("add", "-A", "--intent-to-add", ".")
+        try:
+            # Submodules listed, to refuse them, but never looked into ("dirty": only the commit each names).
+            raw = self.git("diff", "--raw", "--no-renames", "--no-abbrev", "--ignore-submodules=dirty", base)
+        finally:
+            self.git("reset", "-q")
         changed, deleted = [], []
-        for line in self.git("diff", "--name-status", "--no-renames", base).splitlines():
-            status, path = line.split("\t", 1)
+        for line in raw.splitlines():
+            meta, path = line.split("\t", 1)
+            old_mode, new_mode, *_, status = meta.lstrip(":").split()
+            if GITLINK in (old_mode, new_mode):
+                raise PathError(f"`{path}` is a git repository inside the project (a submodule), which the writer "
+                                "doesn't upload.")
             (deleted if status == "D" else changed).append(path)
-        self.git("reset", "-q")
         return sorted(changed), sorted(deleted)
 
     def line_counts(self, base: str, files: list[str]) -> tuple[int, int]:
@@ -301,11 +358,11 @@ class Workspace:
         askpass.chmod(0o700)
         scheme, rest = url.split("://", 1)
         authenticated = f"{scheme}://{user}@{rest}"
+        # Not following a redirect, which would take the password to wherever it points.
         result = subprocess.run(
-            ["git", *GIT_SAFETY, f"--git-dir={self.git_dir}", "push", authenticated,
-             f"HEAD:refs/for/{branch}" + ("%ready" if ready else "")],
-            capture_output=True, text=True,
-            env={**os.environ, "GIT_ASKPASS": str(askpass), "GIT_TERMINAL_PROMPT": "0"})
+            ["git", *GIT_SAFETY, "-c", "http.followRedirects=false", f"--git-dir={self.git_dir}", "push",
+             authenticated, f"HEAD:refs/for/{branch}" + ("%ready" if ready else "")],
+            capture_output=True, text=True, env=git_env({"GIT_ASKPASS": str(askpass)}))
         if result.returncode != 0:
             raise RuntimeError(f"Upload failed:\n{result.stderr.strip()}")
         return result.stderr

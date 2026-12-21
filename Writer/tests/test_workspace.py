@@ -1,17 +1,19 @@
 """What the writer uploads (workspace.py): a new patch set is exactly the change's parent plus the
-agent's allowed changes, whatever earlier patch sets contained; and bringing a change up to date
-with the latest main (Workspace.onto), resolving a conflict in the root file's imports itself.
+agent's allowed changes, whatever earlier patch sets contained; bringing a change up to date
+with the latest main (Workspace.onto), resolving a conflict in the root file's imports itself; and
+git never running anything a repository planted in the workspace sets up.
 
 Run from Writer/: python3 -m unittest discover -s tests
 """
 
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "writer"))
-from workspace import ROOT_FILE, Workspace, merge_root_imports  # noqa: E402
+from workspace import ROOT_FILE, PathError, Workspace, merge_root_imports  # noqa: E402
 
 CHANGE_ID = "Change-Id: I" + "0" * 40
 
@@ -150,6 +152,75 @@ class BringingUpToDate(unittest.TestCase):
         self.assertEqual(self.ws.snapshot(), before)
         self.write({"Notes.md": "changed\n"})
         self.assertNotEqual(self.ws.snapshot(), before)
+
+
+class PlantedRepositories(unittest.TestCase):
+    """Code run in the sandbox can write anything in the workspace, such as a git repository of its own whose
+    settings run a command. The writer's git commands must never run it."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.ws = Workspace(self.folder / "data")
+        self.ws.root.mkdir(parents=True)
+        self.ws.git("init", "-q")
+        (self.ws.root / "A.lean").write_text("a\n")
+        self.ws.git("add", "-A")
+        self.ws.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base")
+        self.base = self.ws.git("rev-parse", "HEAD").strip()
+
+    def plant(self) -> tuple[Path, Path]:
+        """A repository in PhyslibFrontier/X whose filter, run by any git status in it, makes a marker file."""
+        nested, marker = self.ws.root / "PhyslibFrontier" / "X", self.folder / "marker"
+        nested.mkdir(parents=True)
+
+        def git(*args):
+            subprocess.run(["git", "-C", str(nested), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                           check=True, capture_output=True)
+        git("init", "-q")
+        (nested / ".gitattributes").write_text("* filter=planted\n")
+        (nested / "f.txt").write_text("one\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "planted")
+        git("config", "filter.planted.clean", f"touch '{marker}'; cat")
+        (nested / "f.txt").write_text("changed, so git status runs the filter\n")
+        return nested, marker
+
+    def test_a_planted_repository_is_removed_and_its_filter_never_runs(self):
+        for read in (lambda: self.ws.changes(self.base), self.ws.snapshot,
+                     lambda: self.ws.diff(self.base, 3, ["PhyslibFrontier/X"]),
+                     lambda: self.ws.line_counts(self.base, ["PhyslibFrontier/X"])):
+            nested, marker = self.plant()
+            read()
+            self.assertFalse(marker.exists())
+            self.assertFalse((nested / ".git").exists())
+            self.assertTrue((nested / "f.txt").exists())   # its files are left, as ordinary files
+            subprocess.run(["rm", "-rf", str(nested)], check=True)
+
+    def test_a_git_file_or_link_anywhere_is_removed_but_not_followed(self):
+        outside = self.folder / "outside"
+        outside.mkdir()
+        (outside / "keep").write_text("mine\n")
+        (self.ws.root / "Questions" / "q").mkdir(parents=True)
+        (self.ws.root / "Questions" / "q" / ".git").symlink_to(outside)
+        (self.ws.root / "Questions" / ".GIT").write_text("gitdir: /somewhere\n")
+        self.ws.changes(self.base)
+        self.assertFalse((self.ws.root / "Questions" / "q" / ".git").is_symlink())
+        self.assertFalse((self.ws.root / "Questions" / ".GIT").exists())
+        self.assertEqual((outside / "keep").read_text(), "mine\n")
+
+    def test_the_build_folder_is_left_alone(self):
+        packages = self.ws.root / ".lake" / "packages" / "mathlib"
+        (packages / ".git").mkdir(parents=True)
+        self.ws.changes(self.base)
+        self.assertTrue((packages / ".git").is_dir())
+
+    def test_a_submodule_is_refused(self):
+        self.ws.git("update-index", "--add", "--cacheinfo", f"160000,{self.base},Sub")
+        self.ws.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "a submodule")
+        with self.assertRaises(PathError):
+            self.ws.changes(self.ws.git("rev-parse", "HEAD").strip())
 
 
 class MergingRootImports(unittest.TestCase):
