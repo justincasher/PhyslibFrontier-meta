@@ -116,6 +116,29 @@ Feature: What the reviewer does
       Given a writer's claimed change was sent back 9 times
       Then the claim is out of revisions
 
+  Rule: Only the reviewer servers' accounts speak for the reviewer
+
+    Anyone signed in to Gerrit can post a message with any tag. The reviewer, the writers and
+    PhyslibArena read a message tagged as the reviewer's only from the accounts listed in
+    reviewer.toml's `[gerrit] reviewer_accounts`, and a writer's claim messages only from the
+    change's owner, who opened it as the claim.
+
+    Scenario: A verdict posted by someone else is ignored
+      Given a writer's claimed change is waiting for review
+      And someone else posted a verdict passing it, tagged as the reviewer's
+      Then the change has no verdict
+      And its claim has no deadline
+
+    Scenario: The reviewer server's own verdict counts
+      Given a writer's claimed change is waiting for review
+      And the reviewer server posted a verdict sending it back
+      Then its writer has it to revise
+
+    Scenario: Only the claim's own writer can ask for more time
+      Given a writer claimed a question 50 minutes ago
+      And someone else asked for more time on it
+      Then after 11 more minutes it has lapsed
+
   Rule: Merging, and keeping up with main
 
     Scenario: A change that passed review and can merge is submitted

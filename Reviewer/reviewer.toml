@@ -16,6 +16,12 @@ max_attempts = 3            # give up on a patch set after this many crashed rev
 # activity (no new patch set, vote or comment) for this many days, so the
 # queue shows only live work. Anyone can restore one. 0 turns this off.
 abandon_after_days = 14
+# The Gerrit usernames of the reviewer servers. Anyone signed in to Gerrit can
+# post a message with any tag, so the reviewer, the writers and PhyslibArena
+# read a message tagged as the reviewer's (a verdict, a claim ending, "can't
+# merge") only from these accounts (Reviewer/app/changelog.py). Add a new
+# reviewer server's account here when it starts reviewing.
+reviewer_accounts = ["reviewer-1"]
 
 # Writers' claims on questions, directions and papers (Reviewer/app/changelog.py):
 # a writer opens a work-in-progress change when it starts on one, and no other

@@ -43,6 +43,13 @@ set `revisions + 1` is sent back.
 
 The reviewer's progress: a `started` message when it starts on a patch set, a `stage` message as
 it passes each stage, then its verdict (the review with its votes, tagged plainly `REVIEWER`).
+
+Who said it: anyone signed in to Gerrit can post a message with any tag, so a tag alone proves
+nothing. Once a reader calls `trust` with reviewer.toml, the log counts a reviewer's message only
+from the reviewer servers' accounts (`[gerrit] reviewer_accounts`, by username), and a writer's
+claim messages only from the change's owner, who opened it as the claim. Everything else with those
+tags is left out, as if never said. Reading a reviewer's message by username needs the change's
+messages fetched with DETAILED_ACCOUNTS.
 """
 
 from __future__ import annotations
@@ -132,13 +139,57 @@ def describe(item: tuple[str, str] | None) -> str:
     return f"{word(item[0])} `{item[1]}`" if item else "what it works on"
 
 
+# The reviewer servers' Gerrit usernames, once a reader has called `trust`. None until then, when
+# every message is read as its tag says (as the tests build changes).
+_reviewer_accounts: frozenset[str] | None = None
+
+
+def trust(config: dict | None) -> None:
+    """Read the log as reviewer.toml says: a reviewer's message only from `[gerrit] reviewer_accounts`,
+    and a writer's claim messages only from the change's owner. Without that list, no reviewer's
+    message counts."""
+    global _reviewer_accounts
+    accounts = (((config or {}).get("gerrit") or {}).get("reviewer_accounts")) or []
+    _reviewer_accounts = frozenset(str(account) for account in accounts)
+
+
+def is_reviewer_tag(tag: object) -> bool:
+    return tag == REVIEWER or str(tag or "").startswith(REVIEWER + ":")
+
+
+def by_reviewer(message: dict) -> bool:
+    """Whether a message was posted by one of the reviewer servers (always, before `trust`)."""
+    if _reviewer_accounts is None:
+        return True
+    author = message.get("author") or {}
+    real = message.get("real_author") or author   # set when posted on behalf of someone else
+    return author.get("username") in _reviewer_accounts and real.get("_account_id") == author.get("_account_id")
+
+
+def trusted(change: dict, message: dict) -> bool:
+    """Whether a message counts in the change's log: one with a reviewer's tag only if a reviewer
+    server posted it, and one with a writer's tag only if the change's owner did."""
+    if _reviewer_accounts is None:
+        return True
+    tag = str(message.get("tag") or "")
+    if is_reviewer_tag(tag):
+        return by_reviewer(message)
+    if tag.startswith(WRITER + ":"):
+        owner = (change.get("owner") or {}).get("_account_id")
+        author = message.get("author") or {}
+        real = message.get("real_author") or author
+        return owner is not None and author.get("_account_id") == owner and real.get("_account_id") == owner
+    return True
+
+
 def messages(change: dict) -> list[dict]:
-    return sorted(change.get("messages") or [], key=lambda m: m.get("date", ""))
+    """The change's messages that count (trusted), oldest first."""
+    return sorted((m for m in change.get("messages") or [] if trusted(change, m)), key=lambda m: m.get("date", ""))
 
 
 def is_claim(change: dict) -> bool:
     """Whether the change was opened as a claim, and so follows the claim rules."""
-    return any(m.get("tag") == CLAIM for m in change.get("messages") or [])
+    return any(m.get("tag") == CLAIM for m in messages(change))
 
 
 def verdicts(change: dict) -> list[dict]:
@@ -272,7 +323,7 @@ def claim_state(change: dict, config: dict | None, now: float) -> dict | None:
                 extensions.append(gerrit_time(message["date"]))
         extensions = extensions[:int(rules["more_time"])]
         if start is None:   # a claim set back to work in progress by hand: from the last message
-            start = gerrit_time(messages(change)[-1]["date"]) if change.get("messages") else now
+            start = gerrit_time(messages(change)[-1]["date"]) if messages(change) else now
         deadline = max([start, *extensions]) + hours
         return {**state, "state": "working", "deadline": deadline, "lapsed": now > deadline,
                 "more_time_used": len(extensions), "more_time_left": int(rules["more_time"]) - len(extensions)}

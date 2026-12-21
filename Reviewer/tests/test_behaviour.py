@@ -69,6 +69,8 @@ def reviewer(world):
 
 def setup(world):
     world.messages = []
+    if LOADED:
+        changelog._reviewer_accounts = None   # every message counts, until a scenario trusts reviewer.toml
 
 
 # ------------------------------------------------------------ what a change may touch
@@ -261,6 +263,43 @@ def closes(world):
 def sent_back_times(world, n):
     found = [verdict(k, k + 1, SENT_BACK) for k in range(1, int(n) + 1)]
     world.change, world.now = change(found, int(n) + 1, claimed=True), 100
+
+
+def trusting(world):
+    """Read the change's log as the reviewer does: the claim is its owner's."""
+    changelog.trust(CFG)
+    for m in world.change["messages"]:
+        if m["tag"] == changelog.CLAIM:
+            m["author"] = {"_account_id": AUTHOR, "username": "writer"}
+
+
+@steps.step("someone else posted a verdict passing it, tagged as the reviewer's")
+def forged_verdict(world):
+    trusting(world)
+    world.change["messages"].append({**verdict(40, 2, PASSED), "author": {"_account_id": 1000099, "username": "mallory"}})
+
+
+@steps.step("the reviewer server posted a verdict sending it back")
+def real_verdict(world):
+    trusting(world)
+    world.change["messages"].append({**verdict(40, 2, SENT_BACK), "author": {"_account_id": ME, "username": "reviewer-1"}})
+
+
+@steps.step("someone else asked for more time on it")
+def forged_more_time(world):
+    trusting(world)
+    world.change["messages"].append({**message(45, changelog.MORE_TIME), "author": {"_account_id": 1000099,
+                                                                                  "username": "mallory"}})
+
+
+@steps.step("the change has no verdict")
+def no_verdict(world):
+    assert changelog.verdicts(world.change) == [], changelog.verdicts(world.change)
+
+
+@steps.step("its writer has it to revise")
+def to_revise(world):
+    assert changelog.needs_work(world.change) == "sent_back", world.change
 
 
 @steps.step("the claim is out of revisions")
@@ -520,7 +559,8 @@ def answered_on(world, named):
     world.reviewer.ai.keys.run.return_value = {"decision": "pass", "reason": "fine"}
     world.reviewer.ai.security_review("prompt", "change")
     world.posted = []
-    world.reviewer._post = lambda change_, rev, labels, text, comments: world.posted.append(text)
+    world.reviewer._post = lambda change_, rev, labels, text, comments, trailer="": world.posted.append(
+        f"{text}\n\n{trailer}")
     world.reviewer._mark_reviewed = lambda rev, result: None
 
 
@@ -602,7 +642,8 @@ def model_answered(world):
     world.reviewer = reviewer(world)
     world.reviewer.ai = mock.Mock(answered=True, provider="anthropic", **{"credit.return_value": ""})
     world.posted = []
-    world.reviewer._post = lambda change_, rev, labels, text, comments: world.posted.append(text)
+    world.reviewer._post = lambda change_, rev, labels, text, comments, trailer="": world.posted.append(
+        f"{text}\n\n{trailer}")
     world.reviewer._mark_reviewed = lambda rev, result: None
 
 
