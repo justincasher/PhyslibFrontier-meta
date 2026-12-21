@@ -138,6 +138,10 @@ class Repo:
         self.git("fetch", "-q", "--no-tags", self.fetch_url, f"+{ref}:refs/review/{number}",
                  f"+refs/heads/{self.branch}:refs/review-base/{self.branch}")
 
+    def tip(self) -> str:
+        """The target branch's latest commit, as last fetched."""
+        return self.git("rev-parse", f"refs/review-base/{self.branch}").decode().strip()
+
     def base(self, rev: str) -> str:
         """Where the change leaves the target branch.
 

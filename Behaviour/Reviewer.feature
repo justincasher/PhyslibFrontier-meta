@@ -94,6 +94,34 @@ Feature: What the reviewer does
       When the reviewer checks what it touches
       Then nothing is wrong
 
+  Rule: Writers don't work on a finished goal, or delete a question's Lean statement and proof
+
+    Read from main as it is now: a goal finished since the change started is finished, and one a
+    maintainer reopened since is open again. PhyslibArena's tasks, which a maintainer approves, may
+    still change a finished goal, and remove a question with its files.
+
+    Scenario: A change for a finished question fails
+      Given the question "q1" is finished on main
+      And a change for the question "q1" that changes "Questions/q1/Evidence/Basic.md"
+      When the reviewer checks what it touches
+      Then it fails, saying the question is finished
+
+    Scenario: A maintainer may still edit a finished question on PhyslibArena
+      Given the question "q1" is finished on main
+      And a maintainer edits the question "q1" on PhyslibArena
+      When the reviewer checks what it touches
+      Then nothing is wrong
+
+    Scenario: A writer's change can't delete a question's Challenge.lean
+      Given a change for the question "q1" that deletes "Questions/q1/Evidence/Challenge.lean"
+      When the reviewer checks what it touches
+      Then it fails, saying only a maintainer can delete it
+
+    Scenario: A maintainer removing a question deletes its Lean files with it
+      Given a maintainer removes the question "q1" on PhyslibArena, with its evidence
+      When the reviewer checks what it touches
+      Then nothing is wrong
+
   Rule: Claims on a question, direction or paper
 
     Scenario: A claim lasts an hour

@@ -77,7 +77,8 @@ def setup(world):
 
 def commit(world, message_text, files):
     world.commit, world.files = message_text, files
-    world.statuses = []
+    world.statuses, world.deleted = [], []
+    world.__dict__.setdefault("on_main", {})   # goals' Status files on main
 
 
 GOAL_FOLDER = {"question": "Questions", "direction": "Directions", "paper": "Papers"}
@@ -109,6 +110,14 @@ def removes_question(world, item):
     commit(world, f"Title\n\nTask: remove-question\nQuestion: {item}\n",
            [f"Questions/{item}/Question.md", f"Questions/{item}/Status"])
     world.statuses = [(f"Questions/{item}/Status", None)]
+
+
+@steps.step('a maintainer removes the question "{item}" on PhyslibArena, with its evidence')
+def removes_question_evidence(world, item):
+    files = [f"Questions/{item}/Question.md", f"Questions/{item}/Evidence/Challenge.lean",
+             f"Questions/{item}/Evidence/Solution.lean"]
+    commit(world, f"Title\n\nTask: remove-question\nQuestion: {item}\n", files)
+    world.deleted = files
 
 
 @steps.step("it fails, saying only a maintainer can reopen it")
@@ -151,9 +160,42 @@ def check_touches(world):
     ids = main.TASK_LINE.findall(world.commit)
     task_id = ids[-1] if ids else None
     task = TASKS.get(task_id) if task_id else None
+    kind = (task or {}).get("works_on")
+    line = {"question": main.QUESTION_LINE, "direction": main.DIRECTION_LINE, "paper": main.PAPER_LINE}.get(kind)
+    item = main.last(line, world.commit) if line else None
     world.problem = main.old_names_problem(task_id, world.commit, world.files) \
         or main.permission_problem(task, task_id, world.commit, world.files) \
-        or main.status_problem(task, world.statuses)
+        or main.status_problem(task, world.statuses) \
+        or main.finished_problem(task, kind, item, world.on_main.get(item)) \
+        or main.comparator_problem(task, world.deleted)
+
+
+@steps.step('the {kind} "{item}" is finished on main')
+def finished_on_main(world, kind, item):
+    world.on_main = {item: "finished\n"}
+
+
+@steps.step('a change for the question "{question}" that deletes "{path}"')
+def deletes_file(world, question, path):
+    commit(world, f"Title\n\nTask: question\nQuestion: {question}\n", [path])
+    world.deleted = [path]
+
+
+@steps.step('a maintainer edits the question "{item}" on PhyslibArena')
+def arena_edits(world, item):
+    commit(world, f"Title\n\nTask: edit-question\nQuestion: {item}\nApproved-by: alice\n",
+           [f"Questions/{item}/Question.md"])
+
+
+@steps.step("it fails, saying the question is finished")
+def says_finished(world):
+    assert world.problem and "is finished" in world.problem and "Only a maintainer can reopen it" in world.problem, \
+        world.problem
+
+
+@steps.step("it fails, saying only a maintainer can delete it")
+def says_only_maintainer_deletes(world):
+    assert world.problem and "only a maintainer can" in world.problem and "deletes" in world.problem, world.problem
 
 
 @steps.step("it fails, saying the commit must name a task")

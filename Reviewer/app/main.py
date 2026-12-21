@@ -189,6 +189,33 @@ def status_problem(task: dict | None, statuses: list[tuple[str, str | None]]) ->
     return None
 
 
+# A question's comparator pair: the question stated in Lean, and its proof (the Evidence handbook).
+COMPARATOR = re.compile(r"Questions/[^/]+/Evidence/(?:Challenge|Solution)\.lean")
+GOAL_FOLDERS = {"question": "Questions", "direction": "Directions", "paper": "Papers"}
+
+
+def finished_problem(task: dict | None, kind: str | None, item: str | None, status: str | None) -> str | None:
+    """Why a change works on a goal that is finished (its Status on the target branch, `status`, says
+    `finished`), or None. PhyslibArena's tasks, which a maintainer approves, may still change it."""
+    if not task or task.get("made_by") == "arena" or not item or (status or "").strip() != "finished":
+        return None
+    return (f"{changelog.describe((kind, item)).capitalize()} is finished: `{GOAL_FOLDERS[kind]}/{item}/Status` on "
+            f"`main` says so, so writers no longer work on it. Only a maintainer can reopen it, on PhyslibArena.")
+
+
+def comparator_problem(task: dict | None, deleted: list[str]) -> str | None:
+    """Why a change deletes a question's `Challenge.lean` or `Solution.lean`, which only PhyslibArena's
+    tasks (removing or moving the question) may, or None. A task's permissions don't tell adding from
+    deleting, and CI never sees a deleted file."""
+    if task and task.get("made_by") == "arena":
+        return None
+    gone = [path for path in deleted if COMPARATOR.fullmatch(path)]
+    if not gone:
+        return None
+    return (f"This change deletes {', '.join(f'`{path}`' for path in gone)}. Once a question's `Challenge.lean` or "
+            "`Solution.lean` exists, a change may improve it but not delete it; only a maintainer can, on PhyslibArena.")
+
+
 # The names questions had before they were called questions: task ids, the commit line and the folder.
 OLD_TASKS = {"goal", "add-goal", "edit-goal", "remove-goal", "goal-to-direction", "direction-to-goal"}
 OLD_QUESTION_LINE = re.compile(r"^Goal:\s*(\S+)\s*$", re.MULTILINE)
@@ -674,6 +701,10 @@ class Reviewer:
         if problem is None:
             problem = self._status_problem(rev, changed, task)
         if problem is None:
+            problem = self._finished_problem(commit_message, task)
+        if problem is None:
+            problem = comparator_problem(task, [path for path in changed if self.repo.entry(rev, path) is None])
+        if problem is None:
             problem = self._held_problem(change)
         if problem is None and not (task and task.get("made_by") == "arena"):
             problem = self._static_problem(rev, changed, commit_message, task_id)
@@ -965,6 +996,21 @@ class Reviewer:
         elif not text.startswith("# "):
             return f"`{path}` must start with a `# Title` line."
         return None
+
+    def _finished_problem(self, commit_message: str, task: dict | None) -> str | None:
+        """Why the change works on a finished goal (finished_problem), or None. Read from the target
+        branch as it is now, not where the change starts: a goal finished since is finished, and one a
+        maintainer reopened since is open again."""
+        kind = (task or {}).get("works_on")
+        line = {"question": QUESTION_LINE, "direction": DIRECTION_LINE, "paper": PAPER_LINE}.get(kind)
+        item = last(line, commit_message) if line else None
+        if not item:
+            return None
+        try:
+            status = self.repo.file(self.repo.tip(), f"{GOAL_FOLDERS[kind]}/{item}/Status")
+        except DependencyError:
+            status = None
+        return finished_problem(task, kind, item, status)
 
     def _static_problem(self, rev: str, changed: list[str], commit_message: str, task_id: str | None) -> str | None:
         """What the static security checks of `05-static-security` find, as the message to post, or None.
