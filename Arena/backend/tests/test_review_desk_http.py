@@ -104,6 +104,9 @@ class Endpoints(unittest.TestCase):
         self.assertEqual(self.as_reviewer("carol", carol, "/api/desk/reviewer/me", {}),
                          (200, {"login": "carol", "trusted": True, "has_key": True,
                                 "computer": rd.key_id(public(carol))}))
+        # A run of the writer is a check-in of its own: its id (inside what's signed) goes with the computer's.
+        self.assertEqual(self.as_reviewer("carol", carol, "/api/desk/reviewer/me", {"instance": "0123abcd"})[1]
+                         ["computer"], rd.key_id(public(carol)) + ":0123abcd")
         # Someone else's key, or a server's token, isn't carol.
         self.assertEqual(self.as_reviewer("carol", Ed25519PrivateKey.generate(), "/api/desk/reviewer/me", {})[1]
                          ["reason"], "bad_signature")

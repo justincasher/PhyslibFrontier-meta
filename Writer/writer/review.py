@@ -30,7 +30,9 @@ leaves this computer. There is no token or password to keep.
 from __future__ import annotations
 
 import base64
+import fcntl
 import importlib.util
+import secrets
 import json
 import os
 import subprocess
@@ -114,7 +116,10 @@ class Signed:
 
     def first(self, fingerprint: str) -> bool:
         """Record `fingerprint`; True if it wasn't signed before."""
-        with self.lock:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # One run's threads, and other runs on this computer (`review` and `write-review`), take turns.
+        with self.lock, open(self.path.with_suffix(".lock"), "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
             try:
                 seen = json.loads(self.path.read_text())
             except (OSError, ValueError):
@@ -124,7 +129,6 @@ class Signed:
             if fingerprint in seen:
                 return False
             seen[fingerprint] = now
-            self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(seen))
             return True
 
@@ -194,10 +198,16 @@ class DeskClient:
 
     def __init__(self, arena_url: str, login: str):
         self.url, self.login = arena_url.rstrip("/"), login
+        # This run of the writer: several (`review` and `write-review`, say) may run on one computer, with one key,
+        # and each is a check-in of its own on the Arena.
+        self.instance = secrets.token_hex(8)
 
     def call(self, path: str, body: dict | None = None):
         full = "/api/desk/reviewer/" + path
-        data = json.dumps(body or {}, ensure_ascii=False).encode()
+        # Signed with the rest: which run this is, and a one-time value, so no two requests are ever the same (an
+        # Ed25519 signature of the same text is the same, and the Arena counts each signature once).
+        data = json.dumps({**(body or {}), "instance": self.instance, "nonce": secrets.token_hex(8)},
+                          ensure_ascii=False).encode()
         moment = str(int(time.time()))
         signature = base64.b64encode(signing_key().sign(desk.request_text("POST", full, moment, data))).decode()
         request = urllib.request.Request(self.url + full, data=data, headers={

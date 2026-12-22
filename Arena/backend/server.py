@@ -447,6 +447,11 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
                     }.get(why, "This request isn't signed with a key listed for you in Reviewer/reviewer.toml.")})
                 try:
                     payload = self.read_json(body=body)
+                    # Each run of a writer on that computer (its own random id, inside what's signed) is a check-in
+                    # of its own, with its own capacity, settings and jobs.
+                    instance = payload.get("instance")
+                    if isinstance(instance, str) and re.fullmatch(r"[0-9a-f]{8,32}", instance):
+                        computer = f"{computer}:{instance}"
                     if path == "/api/desk/reviewer/me":
                         return self.json(HTTPStatus.OK, {"login": reviewer, "trusted": True, "has_key": True,
                                                          "computer": computer})

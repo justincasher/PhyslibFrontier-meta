@@ -53,7 +53,7 @@ DROP TABLE IF EXISTS desk_tokens;
 DROP TABLE IF EXISTS desk_online;
 CREATE TABLE IF NOT EXISTS desk_checkins (
     login TEXT NOT NULL COLLATE NOCASE,
-    computer TEXT NOT NULL,               -- key_id of the key the computer signs with
+    computer TEXT NOT NULL,               -- key_id of the key the computer signs with, and which run of its writer
     capacity INTEGER NOT NULL,
     version TEXT NOT NULL,
     seen_at REAL NOT NULL,
@@ -140,15 +140,16 @@ class ReviewDesk:
         """Every trusted reviewer, by login: who made them one and when, and whether they are online now."""
         now = self.clock()
         with closing(self._connect()) as conn:
-            online: dict[str, int] = {}
-            for row in conn.execute("SELECT login FROM desk_checkins WHERE seen_at >= ?", (now - ONLINE_SECONDS,)):
-                online[row["login"].lower()] = online.get(row["login"].lower(), 0) + 1
+            online: dict[str, set[str]] = {}   # the computers (keys) each has online; several runs may share one
+            for row in conn.execute("SELECT login, computer FROM desk_checkins WHERE seen_at >= ?",
+                                    (now - ONLINE_SECONDS,)):
+                online.setdefault(row["login"].lower(), set()).add(row["computer"].split(":")[0])
             pinned = self.pinned()
             return {row["login"]: {"added_by": row["added_by"], "added_at": row["added_at"],
                                    "has_key": bool(pinned.get(row["login"].lower())),
                                    "keys": len(pinned.get(row["login"].lower(), [])),
                                    "online": row["login"].lower() in online,
-                                   "computers_online": online.get(row["login"].lower(), 0)}
+                                   "computers_online": len(online.get(row["login"].lower(), ()))}
                     for row in conn.execute("SELECT * FROM trusted_reviewers")}
 
     def is_trusted(self, login: str | None) -> bool:

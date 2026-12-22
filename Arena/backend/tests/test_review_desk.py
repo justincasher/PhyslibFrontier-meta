@@ -173,6 +173,18 @@ class Desk(unittest.TestCase):
         self.desk.answer("alice", first, FINGERPRINT, {"error": "x"}, "sig", "desktop")
         self.assertEqual(self.desk.status("reviewer-1", second)["state"], "open")
 
+    def test_two_runs_on_one_computer_are_separate_check_ins(self):
+        self.desk.set_trusted("alice", "maintainer", True)
+        self.desk.check_in("alice", 1, VERSION, computer="desktop:run1")                 # review
+        self.desk.check_in("alice", 1, VERSION, own_only=True, computer="desktop:run2")  # write-review
+        mine, theirs = self.job(change=1, server="reviewer-1"), self.desk.post(
+            "reviewer-1", {"change_number": 2, "patch_set": 1, "version": VERSION}, FINGERPRINT, "alice")
+        self.assertEqual(self.desk.take("alice", VERSION, "desktop:run1")["id"], mine)    # anyone's
+        self.assertEqual(self.desk.take("alice", VERSION, "desktop:run2")["id"], theirs)  # its own, despite run1 busy
+        self.desk.check_out("alice", "desktop:run2")                                      # write-review ends
+        self.assertEqual(self.desk.status("reviewer-1", mine)["state"], "reserved")       # review's job untouched
+        self.assertEqual(self.desk.trusted()["alice"]["computers_online"], 1)
+
     def test_deleting_an_account_forgets_the_trust(self):
         self.trusted()
         self.assertEqual(self.desk.forget("alice"), {"trusted_reviewer": 1})

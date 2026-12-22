@@ -3,6 +3,7 @@
 Run from Writer/: python3 -m unittest discover -s tests
 """
 
+import json
 import sys
 import tempfile
 import unittest
@@ -176,8 +177,17 @@ class Refusals(unittest.TestCase):
             sent.update(request.headers, data=request.data, url=request.full_url)
             return Response()
         with self.keys_in(folder), mock.patch.object(review.desk.NO_REDIRECTS, "open", side_effect=opened):
-            review.DeskClient("https://arena", "alice").call("take", {"version": "v"})
+            client = review.DeskClient("https://arena", "alice")
+            client.call("take", {"version": "v"})
+            first = dict(sent)
+            client.call("take", {"version": "v"})
+            other_run = review.DeskClient("https://arena", "alice")
             key = review.public_key()
+        # The same request twice, even in the same second, is never the same text: the Arena counts each once.
+        self.assertNotEqual(first["data"], sent["data"])
+        self.assertNotEqual(first["X-reviewer-signature"], sent["X-reviewer-signature"])
+        self.assertEqual(json.loads(first["data"])["instance"], client.instance)
+        self.assertNotEqual(client.instance, other_run.instance)   # each run of the writer is its own check-in
         self.assertEqual(sent["X-reviewer-login"], "alice")
         self.assertNotIn("Authorization", sent)
         text = review.desk.request_text("POST", "/api/desk/reviewer/take", sent["X-reviewer-time"], sent["data"])
