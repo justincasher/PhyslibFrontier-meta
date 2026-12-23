@@ -26,8 +26,8 @@ class ToolServer:
     so other programs on the computer can't call the tools.
     """
 
-    def __init__(self, tools: list, log, max_calls: int):
-        self.box = ToolBox(tools, log, max_calls)
+    def __init__(self, tools: list, log, max_calls: int, steps=None):
+        self.box = ToolBox(tools, log, max_calls, steps)
         self.token = secrets.token_urlsafe(32)
         server = self
 

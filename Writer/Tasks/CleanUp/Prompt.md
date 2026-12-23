@@ -38,7 +38,7 @@ When you delete or rename a declaration, update or remove every use in the proje
 
 ### Questions' evidence
 
-A question's `Questions/<question ID>/Evidence/Basic.md` must be **strictly evidence**, for a physicist: what Lean that exists shows about the question, in its `Challenge.lean` and `Solution.lean` or in the library. Everything writers want to say to each other belongs in `Questions/<question ID>/Scratchpad.md`. Look through the questions' `Basic.md` files (`ls Questions`), and if one falls short, clean it up, **one question per change**. You may change only its `Basic.md` and `Scratchpad.md`:
+A question's `Questions/<question ID>/Evidence/Basic.md` must be **strictly evidence**, for a physicist: what Lean that exists shows about the question, in its `Challenge.lean` (the lemmas, proved by `sorry`, that state it) and `Solution.lean` (their proofs) or in the library. Everything writers want to say to each other belongs in `Questions/<question ID>/Scratchpad.md`. Look through the questions' `Basic.md` files (`ls Questions`), and if one falls short, clean it up, **one question per change**. You may change only its `Basic.md` and `Scratchpad.md`:
 
 1. **Read** the question's `Question.md`, `Basic.md`, `Scratchpad.md` (if there is one), its Lean files, and every library declaration `Basic.md` names.
 2. **Move what isn't evidence to the scratchpad**: status sections, plans and next steps, what was tried, surveys of the literature, ideas, and explanations of why the question can't be stated yet. Fold it into what the scratchpad already says, keeping it short and current; don't just paste it in.

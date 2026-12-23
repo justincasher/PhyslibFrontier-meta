@@ -1,0 +1,2 @@
+# The Arena's Python packages. It needs only one: to check trusted reviewers' signatures (review_desk.py).
+cryptography==50.0.2

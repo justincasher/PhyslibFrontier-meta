@@ -68,6 +68,18 @@ class ReviewerKeysTest(unittest.TestCase):
         self.assertEqual(self.keys.lease("reviewer-1", "bob")["id"], mine["id"])   # logins match case-insensitively
         self.assertEqual(self.keys.lease("reviewer-1", "carol")["id"], shared["id"])   # bob's key isn't for carol
 
+    def test_maintainers_see_everyones_keys_and_settings_never_the_key(self):
+        self.add(owner="bob", scope="own", limit=3, named=True)
+        self.add(owner="alice", scope="anyone", limit=2)
+        self.keys.lease("reviewer-1", "carol")   # alice's key reviews one change today
+        listed = self.keys.everyone()
+        self.assertEqual([(k["owner"], k["scope"], k["daily_limit"], k["reviews_today"]) for k in listed],
+                         [("alice", "anyone", 2, 1), ("bob", "own", 3, 0)])
+        self.assertTrue(listed[1]["named"])
+        self.assertTrue(all(k["usable"] for k in listed))
+        for key in listed:
+            self.assertFalse({"ciphertexts", "hint", "id"} & set(key), key)
+
     def test_own_keys_are_only_for_their_owner(self):
         self.add(owner="bob", scope="own")
         self.assertIsNone(self.keys.lease("reviewer-1", "carol"))

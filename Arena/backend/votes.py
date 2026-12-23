@@ -133,6 +133,16 @@ class Votes:
             conn.executemany("INSERT INTO folders (item, folder) VALUES (?, ?)", [(item, folder) for folder in chosen])
         return chosen
 
+    def activity_by_person(self) -> dict[str, dict[str, int]]:
+        """How many votes and comments each person has made, by login."""
+        found: dict[str, dict[str, int]] = {}
+        with closing(self._connect()) as conn:
+            for login, count in conn.execute("SELECT voter, COUNT(*) FROM votes GROUP BY voter"):
+                found.setdefault(login, {})["votes"] = count
+            for login, count in conn.execute("SELECT author, COUNT(*) FROM comments GROUP BY author"):
+                found.setdefault(login, {})["comments"] = count
+        return found
+
     def comment_counts(self) -> dict[str, int]:
         with closing(self._connect()) as conn:
             return dict(conn.execute("SELECT item, COUNT(*) FROM comments GROUP BY item"))

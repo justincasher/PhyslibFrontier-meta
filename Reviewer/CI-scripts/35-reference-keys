@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Check that every `[ref: key]` in a changed Lean file has an entry in `docs/references.bib`.
+
+Each item in a file's references section ends with the BibTeX key of the
+source it cites, as `[ref: key]` (the Physlib handbook's `References.md`,
+section 2). The website builds its references from `docs/references.bib`, so
+a key with no entry there points nowhere.
+
+Only the Lean files the change adds or modifies are checked, unless the
+change modifies `docs/references.bib` itself: then every Lean file is, so that
+removing or renaming an entry can't leave another file's key pointing nowhere.
+
+Adapted from Physlib's `scripts/lint/optional/check_references.py`.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from common import SOURCE, changed_files, changed_lean_files, finish  # noqa: E402
+
+BIB = "docs/references.bib"
+# `[ref: key]`, also with several keys: `[ref: key1, key2]`.
+REF_TAG = re.compile(r"\[ref:\s*([^\]]*)\]")
+# A BibTeX entry's key: `@book{landau_mechanics,` (but not `@comment`, `@string` or `@preamble`).
+BIB_KEY = re.compile(r"^\s*@(\w+)\s*[{(]\s*([^,\s]+)\s*,", re.MULTILINE)
+NOT_ENTRIES = {"comment", "string", "preamble"}
+
+
+def bib_keys() -> set[str] | None:
+    """The keys of the entries in `docs/references.bib`, or None if there is no such file."""
+    path = SOURCE / BIB
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return {key for kind, key in BIB_KEY.findall(text) if kind.lower() not in NOT_ENTRIES}
+
+
+def lean_files_to_check() -> list[str]:
+    if BIB in changed_files():
+        return sorted(str(path.relative_to(SOURCE)) for path in SOURCE.rglob("*.lean")
+                      if ".lake" not in path.parts and path.is_file())
+    return changed_lean_files()
+
+
+def main() -> int:
+    keys = bib_keys()
+    errors = []
+    for path in lean_files_to_check():
+        text = (SOURCE / path).read_text(encoding="utf-8", errors="replace")
+        for number, line in enumerate(text.split("\n"), start=1):
+            for tag in REF_TAG.finditer(line):
+                cited = [key.strip() for key in tag.group(1).split(",")]
+                if not any(cited):
+                    errors.append((path, number, "`[ref: ]` names no key: give the source's key "
+                                                 f"from `{BIB}`, as `[ref: key]`."))
+                    continue
+                for key in cited:
+                    if not key:
+                        continue
+                    if keys is None:
+                        errors.append((path, number, f"Cites `{key}`, but there is no `{BIB}`. "
+                                                     f"Add the file, with an entry for `{key}`."))
+                    elif key not in keys:
+                        errors.append((path, number, f"Cites `{key}`, which has no entry in `{BIB}`. "
+                                                     f"Add the entry, or use the key of an existing one."))
+    return finish("Reference keys", errors,
+                  f"Every `[ref: key]` must name an entry in `{BIB}`, which the website builds its references from.")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

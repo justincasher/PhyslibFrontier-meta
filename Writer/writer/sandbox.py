@@ -41,6 +41,12 @@ check_dependency_files = reviewer_sandbox.check_dependency_files
 dependency_key = reviewer_sandbox.dependency_key
 
 PREFIX = "physlib-writer"
+# Each version of the dependencies takes about 8 GB of Docker's disk, and its Lean toolchain about 4 GB more. A
+# writer keeps this many (the one in use, and the one used before it: main's and a bump's, say), and deletes
+# older ones before downloading another, so Docker's disk doesn't fill up a bump at a time.
+KEEP_DEPENDENCY_SETS = 2
+SPACE_NEEDED_GB = 12          # free space on Docker's disk a new version needs: its packages and toolchain
+DOWNLOAD_TRIES = 2            # downloads of one version per round before giving up on it (each takes minutes)
 ANSI_CODES = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
@@ -64,6 +70,21 @@ class Result:
         return self.code == 0
 
 
+NO_SPACE = re.compile(r"No space left on device|ENOSPC|disk quota exceeded", re.IGNORECASE)
+
+
+def elan_folder(toolchain: str) -> str:
+    """Where elan keeps a toolchain: leanprover/lean4:v4.37.1 in leanprover--lean4---v4.37.1."""
+    return toolchain.strip().replace("/", "--").replace(":", "---")
+
+
+def disk_full(free: float | None) -> str:
+    left = f"only {free:.1f} GB free" if free is not None else "no space left"
+    return (f"Docker's disk has {left}, and a new version of Lean, Mathlib and Physlib needs about {SPACE_NEEDED_GB} GB. "
+            "The writer has already deleted its own older downloads. A person needs to free space on Docker's "
+            "disk: `docker system df` shows what uses it, and Docker Desktop's settings can make the disk bigger.")
+
+
 def docker(*args: str) -> str:
     return subprocess.run(["docker", *args], check=True, capture_output=True, text=True).stdout
 
@@ -82,6 +103,7 @@ class Sandbox:
         runtimes = docker("info", "--format", "{{json .Runtimes}}")
         self.runtime = next((name for name in ("runsc-kvm", "runsc") if f'"{name}"' in runtimes), None)
         self.deps_volume: str | None = None
+        self.failed_downloads: dict[str, list[str]] = {}    # this round's failed downloads, by volume
         # What the CI scripts read (/ci-input), in a volume of this writer's own rather than shared from
         # this computer's folder: Docker Desktop's file sharing can show a container a file as it was a
         # moment before, missing, when it was just deleted and made again (see fill_ci_input).
@@ -154,7 +176,7 @@ class Sandbox:
         try:
             self.prepare_dependencies()
         except (DependencyError, RuntimeError) as error:
-            return Result(1, f"The dependencies aren't ready: {error}")
+            return Result(1, f"The dependencies aren't ready, so the command didn't run: {error}")
         return None
 
     def run(self, command: str) -> Result:
@@ -164,9 +186,10 @@ class Sandbox:
         return self._run(["sh", "-c", command], mounts=self._work_mounts(), network="none",
                          workdir="/work", timeout_minutes=self.cfg["command_timeout_minutes"])
 
-    def run_ci(self, build_command: list[str], ci_input: Path) -> list[tuple[str, Result]]:
+    def run_ci(self, build_command: list[str], ci_input: Path, progress=None) -> list[tuple[str, Result]]:
         """Every CI script the reviewers run, as the reviewers run them: those whose names start with `0`
-        (the static security checks) first, then, if they pass, the build, then the others."""
+        (the static security checks) first, then, if they pass, the build, then the others. `progress(name,
+        number, total)` is told as each one starts, since some take minutes and say nothing until they end."""
         if error := self._ensure_dependencies():
             return [("dependencies", error)]
         try:
@@ -178,13 +201,22 @@ class Sandbox:
         folder = WRITER.parent / "Reviewer" / "CI-scripts"
         scripts = sorted(p.name for p in folder.iterdir() if p.is_file() and os.access(p, os.X_OK))
 
+        total, started = len(scripts) + 1, [0]
+
+        def starting(name: str) -> None:
+            started[0] += 1
+            if progress:
+                progress(name, started[0], total)
+
         def script(name: str) -> tuple[str, Result]:
+            starting(name)
             return name, self._run([f"/ci-scripts/{name}"], mounts=self._work_mounts(ci_input), network="none",
                                    workdir="/work", timeout_minutes=self.cfg["command_timeout_minutes"])
         # Before the build: they read the change as text, and nothing of it is built unless they pass.
         results = [script(name) for name in scripts if name.startswith("0")]
         if not all(result.passed for _, result in results):
             return results
+        starting("build")
         results.append(("build", self._run(build_command, mounts=self._work_mounts(), network="none",
                                            workdir="/work", timeout_minutes=self.cfg["command_timeout_minutes"])))
         if not results[-1][1].passed:
@@ -236,23 +268,91 @@ class Sandbox:
         return result, after
 
     def prepare_dependencies(self, log=print) -> None:
-        """Download the toolchain and packages for the workspace's dependency files, once per version."""
+        """Download the toolchain and packages for the workspace's dependency files, once per version.
+        Each version's `.ready` file holds its toolchain, and its time says when it was last used."""
         files = self._dependency_files()
         volume = f"{PREFIX}-deps-{dependency_key(files, self.deps['command'])}"
+        toolchain = files["lean-toolchain"].strip()
         self._volume_for_user(self.elan)
         ready = self.state / f"{volume}.ready"
-        if not ready.exists():
-            log("Downloading Lean, the dependencies, and Mathlib's and Physlib's prebuilt files. This happens "
-                "once for each version and takes several minutes, without output until it's done.")
+        if ready.exists() and self._volume_exists(volume):
+            ready.write_text(toolchain)               # last used now
+            self.deps_volume = volume
+            return
+        failures = self.failed_downloads.get(volume, [])
+        if len(failures) >= DOWNLOAD_TRIES:
+            # Each try takes minutes: don't start another for every command.
+            raise RuntimeError(f"downloading these versions failed {len(failures)} times this round, so the writer "
+                               f"isn't trying again. The last time:\n{failures[-1]}")
+        self.prune_dependencies(keep=volume, keep_toolchain=toolchain, log=log)
+        free = self.docker_free_gb()
+        if free is not None and free < SPACE_NEEDED_GB:
+            failures.append(disk_full(free))
+            self.failed_downloads[volume] = failures
+            raise RuntimeError(failures[-1])
+        log("Downloading Lean, the dependencies, and Mathlib's and Physlib's prebuilt files. This happens "
+            "once for each version and takes several minutes, without output until it's done.")
+        ready.unlink(missing_ok=True)
+        subprocess.run(["docker", "volume", "rm", "-f", volume], capture_output=True)
+        self._volume_for_user(volume)
+        result, _ = self._with_dependency_files(files, self.deps["command"], volume, self.deps["timeout_minutes"])
+        if not result.passed:
+            # What's half downloaded only takes space: a new try starts afresh.
             subprocess.run(["docker", "volume", "rm", "-f", volume], capture_output=True)
-            self._volume_for_user(volume)
-            result, _ = self._with_dependency_files(files, self.deps["command"], volume,
-                                                    self.deps["timeout_minutes"])
-            if not result.passed:
-                raise RuntimeError(f"Downloading the dependencies failed:\n{result.output[-5000:]}")
-            ready.parent.mkdir(parents=True, exist_ok=True)
-            ready.touch()
+            failures.append(disk_full(self.docker_free_gb()) if NO_SPACE.search(result.output)
+                            else f"Downloading the dependencies failed:\n{result.output[-5000:]}")
+            self.failed_downloads[volume] = failures
+            raise RuntimeError(failures[-1])
+        ready.parent.mkdir(parents=True, exist_ok=True)
+        ready.write_text(toolchain)
         self.deps_volume = volume
+
+    def _volume_exists(self, volume: str) -> bool:
+        return subprocess.run(["docker", "volume", "inspect", volume], capture_output=True).returncode == 0
+
+    def docker_free_gb(self) -> float | None:
+        """Free space on Docker's disk (inside its virtual machine on macOS), where volumes live; None if unknown."""
+        try:
+            out = docker("run", "--rm", "--network", "none", self.cfg["image"], "df", "-Pk", "/")
+            return int(out.splitlines()[-1].split()[3]) / 1024 ** 2
+        except (subprocess.CalledProcessError, OSError, ValueError, IndexError):
+            return None
+
+    def prune_dependencies(self, keep: str, keep_toolchain: str, log=print) -> None:
+        """Delete this writer's older downloads, so a new one has room: every version but `keep` and the most
+        recently used other (KEEP_DEPENDENCY_SETS in all), anything half downloaded, and the Lean toolchains
+        no kept version uses. A volume a running container still uses is left alone."""
+        listed = docker("volume", "ls", "--format", "{{.Name}}").split()
+        volumes = [v for v in listed if v.startswith(f"{PREFIX}-deps-") and v != keep]
+        readies = sorted(((self.state / f"{v}.ready") for v in volumes if (self.state / f"{v}.ready").exists()),
+                         key=lambda path: path.stat().st_mtime, reverse=True)
+        kept = {path.name.removesuffix(".ready") for path in readies[:KEEP_DEPENDENCY_SETS - 1]}
+        removed = []
+        for name in volumes:
+            if name not in kept and subprocess.run(["docker", "volume", "rm", name], capture_output=True).returncode == 0:
+                (self.state / f"{name}.ready").unlink(missing_ok=True)
+                removed.append(name)
+        for ready in self.state.glob(f"{PREFIX}-deps-*.ready"):       # their volumes are gone already
+            if ready.name.removesuffix(".ready") not in listed:
+                ready.unlink(missing_ok=True)
+        # The toolchains the kept versions use (each `.ready` holds its own; an older one, empty, can't say,
+        # and then no toolchain is deleted).
+        toolchains = {keep_toolchain} | {(self.state / f"{v}.ready").read_text().strip() for v in kept}
+        old_toolchains = []
+        if "" not in toolchains:
+            folders = {elan_folder(t) for t in toolchains}
+            found = self._run(["ls", "/elan/toolchains"], mounts=[f"type=volume,src={self.elan},dst=/elan,readonly,"
+                                                                 "volume-nocopy"], network="none", workdir="/",
+                              timeout_minutes=1)
+            old_toolchains = [f for f in found.output.split() if f.startswith("leanprover--lean4---") and f not in folders]
+            if found.passed and old_toolchains:
+                self._run(["rm", "-rf", *(f"/elan/toolchains/{f}" for f in old_toolchains)],
+                          mounts=[f"type=volume,src={self.elan},dst=/elan,volume-nocopy"], network="none", workdir="/",
+                          timeout_minutes=10)
+        if removed or old_toolchains:
+            log(f"Deleted {len(removed)} older download(s) of the dependencies"
+                + (f" and Lean toolchain(s) {', '.join(old_toolchains)}" if old_toolchains else "")
+                + " to make room on Docker's disk.")
 
     def update_dependencies(self, package: str) -> Result:
         """Run `lake update` on the dependency files, with network, and copy the new manifest back.

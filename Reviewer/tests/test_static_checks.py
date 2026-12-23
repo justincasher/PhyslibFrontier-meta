@@ -48,11 +48,32 @@ class Rules(unittest.TestCase):
 
     def test_code_that_runs_at_build_time(self):
         for text, words in [("#eval 1 + 1", "`#eval`"), ("#eval! foo", "`#eval`"), ("#exit", "`#exit`"),
-                            ("run_cmd pure ()", "`run_cmd`"), ("initialize foo : Nat ← pure 1", "`initialize`"),
+                            ("run_cmd pure ()", "`run_cmd`"),
+                            ("lemma l : True := by run_tac pure ()", "`run_tac`"),
+                            ("lemma l : True := by_elab pure (Lean.mkConst ``True.intro)", "`by_elab`"), ("initialize foo : Nat ← pure 1", "`initialize`"),
                             ("builtin_initialize pure ()", "`initialize`"), ("elab \"x\" : term => pure default", "elaborator"),
                             ("elab_rules : term | _ => pure default", "elaborator"), ("def t : MetaM Unit := pure ()", "metaprogramming"),
                             ("def t : TacticM Unit := pure ()", "metaprogramming"), ("#check modifyEnv", "environment"),
                             ("@[tactic foo] def bar := 1", "registers code"), ("attribute [init foo] bar", "registers code")]:
+            self.assertFlags(text, words)
+
+    def test_code_that_runs_at_build_time_however_the_command_starts(self):
+        # Each of these got past rules that looked only at the start of a line.
+        for text, words in [("open Lean in elab \"x\" : term => return mkNatLit 1", "elaborator"),
+                            ("/-- d -/ elab \"y\" : term => pure default", "elaborator"),
+                            ("public elab \"z\" : term => pure default", "elaborator"),
+                            ("public meta initialize do pure ()", "`initialize`"),
+                            ("set_option autoImplicit true in initialize pure ()", "`initialize`"),
+                            ("simproc foo (Foo _) := fun e => pure .continue", "simplification procedure"),
+                            ("dsimproc bar (Bar _) := fun e => pure .continue", "simplification procedure"),
+                            ("simproc_decl baz (Baz _) := fun e => pure .continue", "simplification procedure"),
+                            ("@[delab app.Foo] def d : Lean.PrettyPrinter.Delaborator.Delab := default", "delaborator"),
+                            ("@[norm_num _ + _] def e : Mathlib.Meta.NormNum.NormNumExt := default", "registers code"),
+                            ("@[positivity _ * _] def p : Mathlib.Meta.Positivity.PositivityExt := default",
+                             "registers code"),
+                            ("open Nat in axiom bad : False", "`axiom`"), ("/-- d -/ axiom bad : False", "`axiom`"),
+                            ("public axiom bad : False", "`axiom`"), ("@[simp] @[reducible] axiom bad : False", "`axiom`"),
+                            ("open Nat in opaque f : Nat := 1", "`opaque`")]:
             self.assertFlags(text, words)
 
     def test_input_output_and_the_operating_system(self):
@@ -76,6 +97,19 @@ class Rules(unittest.TestCase):
         # The word in a sentence is not a declaration.
         text = CLEAN.replace("The law of reflection", "The axioms of special relativity, and an opaque mirror,")
         self.assertEqual(found(lean(text)), [])
+        text = CLEAN.replace("The law of reflection", "Every axiom is a piece of data, and in axiomatic terms the law")
+        self.assertEqual(found(lean(text)), [])
+        # Names that merely contain the words.
+        self.assertEqual(found(lean(CLEAN + "\ntheorem elaborate_initialized (x : ℝ) : x = x := rfl\n")), [])
+
+    def test_using_norm_num_positivity_and_simprocs_in_a_proof_is_fine(self):
+        # Only writing a new extension is code that runs while Lean compiles; using the tactics isn't.
+        for text in ("example (x : ℝ) (h : 0 < x) : 0 < x ^ 2 + x := by positivity",
+                     "example : (2 : ℝ) + 2 = 4 := by norm_num [mul_comm]",
+                     "example (x : ℕ) : x + 0 = x := by simp only [add_zero, Nat.reduceAdd]",
+                     "set_option simprocs false in\nexample : 1 + 1 = 2 := by simp",
+                     "@[simp] lemma one_eq : (1 : ℝ) = 1 := rfl"):
+            self.assertEqual(found(lean(CLEAN + "\n" + text + "\n")), [], text)
 
     def test_hidden_and_lookalike_characters(self):
         self.assertFlags("-- a‮b", "direction-changing")

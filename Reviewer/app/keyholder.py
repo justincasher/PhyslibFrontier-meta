@@ -179,7 +179,10 @@ def run(request: dict) -> dict:
         problem = reviewer.key_problem(error)
         if problem:
             return {"key_problem": list(problem)}
-        return {"error": f"{reviewer.error_name(error)} from the {ai.PROVIDERS[provider]} API"}
+        # Not the key's fault as far as we can tell, nor the change's: the server rests the key and tries the
+        # change again later (reviewer_keys.ProviderError). What the provider said goes to the server's log.
+        return {"provider_error": f"{reviewer.error_name(error)} from the {ai.PROVIDERS[provider]} API: "
+                                  f"{reviewer.error_detail(error)}"}
 
 
 def main() -> int:

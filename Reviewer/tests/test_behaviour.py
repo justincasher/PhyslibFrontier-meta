@@ -8,8 +8,12 @@ Run from the repository root: python3 -m unittest discover -s Reviewer/tests
 """
 
 import datetime
+import importlib.machinery
+import importlib.util
 import sys
+import tempfile
 import tomllib
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -187,6 +191,11 @@ def clean_up(world, first, second):
     commit(world, "Title\n\nTask: clean-up\n", [first, second])
 
 
+@steps.step('a change for the task "{task}" that changes "{first}" and "{second}"')
+def task_change(world, task, first, second):
+    commit(world, f"Title\n\nTask: {task}\n", [first, second])
+
+
 @steps.step('PhyslibArena\'s change adding the question "{item}", approved by a maintainer')
 def arena_change(world, item):
     commit(world, f"Add question {item}\n\nTask: add-question\nQuestion: {item}\nApproved-by: alice\n",
@@ -215,12 +224,88 @@ def only_arena(world):
 
 @steps.step("the reviewer checks which question's evidence it cleans up")
 def check_evidence(world):
-    world.problem = main.evidence_question(TASKS["clean-up"], world.files)[1]
+    world.problem = main.evidence_question(TASKS[main.TASK_LINE.findall(world.commit)[-1]], world.files)[1]
 
 
 @steps.step("it fails, saying one question at a time")
 def one_at_a_time(world):
     assert world.problem and "one question's evidence at a time" in world.problem, world.problem
+
+
+# ------------------------------------------------------------ a question's challenge and solution
+
+CHALLENGE = "import PhyslibFrontier\n\nlemma foo : True := sorry\n"
+SOLUTION = "import PhyslibFrontier\n\nlemma foo : True := trivial\n"
+
+
+def evidence_file(world, question, name, text):
+    if not hasattr(world, "source"):
+        world.source, world.checker_finds = Path(tempfile.mkdtemp()), []
+    path = world.source / "Questions" / question / "Evidence" / f"{name}.lean"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+@steps.step('the questions "{first}" and "{second}", each with a challenge and a solution')
+def two_questions(world, first, second):
+    for question in (first, second):
+        evidence_file(world, question, "Challenge", CHALLENGE)
+        evidence_file(world, question, "Solution", SOLUTION)
+
+
+@steps.step('the question "{question}" with a solution but no challenge')
+def orphan_solution(world, question):
+    evidence_file(world, question, "Solution", SOLUTION)
+
+
+@steps.step('the checker finds that "{decl}" in the solution of "{question}" "{reason}"')
+def checker_finds(world, decl, question, reason):
+    world.checker_finds.append(f"COMPARE\t{question}\tSolution\t{decl}\t{reason}")
+
+
+@steps.step('CI checks the question evidence of a change to "{path}"')
+def run_evidence(world, path):
+    script = ROOT / "Reviewer" / "CI-scripts" / "80-question-evidence"
+    loader = importlib.machinery.SourceFileLoader("question_evidence", str(script))
+    evidence = importlib.util.module_from_spec(importlib.util.spec_from_loader("question_evidence", loader))
+    loader.exec_module(evidence)
+    (world.source / path).parent.mkdir(parents=True, exist_ok=True)
+    if not (world.source / path).exists():
+        (world.source / path).write_text("")
+    changed = world.source / "changed.txt"
+    changed.write_text(path + "\n")
+    world.compiled = []
+
+    def run(args, **kwargs):   # `lake env lean`: compiling a file prints nothing; the checker passes what isn't found
+        if "--run" in args:
+            sent = [line.split("\t")[0] for line in Path(args[-1]).read_text().splitlines()]
+            found = [line for line in world.checker_finds if line.split("\t")[1] in sent]
+            ok = [f"COMPARATOR-OK\t{q}" for q in sent if not any(line.split("\t")[1] == q for line in found)]
+            return mock.Mock(returncode=1 if found else 0, stdout="\n".join(["AXIOMS-OK 1 0", *found, *ok]), stderr="")
+        world.compiled.append((Path(args[-1]).parent.name, Path(args[-1]).stem))
+        return mock.Mock(returncode=0, stdout="", stderr="")
+    with mock.patch.object(evidence, "SOURCE", world.source), mock.patch("common.SOURCE", world.source), \
+            mock.patch("common.CHANGED_FILES", changed), mock.patch.object(evidence.subprocess, "run", run), \
+            mock.patch("builtins.print") as printed:
+        world.result = evidence.main()
+    world.output = "\n".join(" ".join(map(str, c.args)) for c in printed.call_args_list)
+
+
+@steps.step('the challenge and the solution of "{question}" are compiled, and nothing of "{other}"')
+def compiled_only(world, question, other):
+    assert sorted(world.compiled) == [(question, "Challenge"), (question, "Solution")], world.compiled
+    assert world.result == 0, world.output
+
+
+@steps.step('the challenge and the solution of "{question}" are compiled')
+def compiled(world, question):
+    assert {(question, "Challenge"), (question, "Solution")} <= set(world.compiled), world.compiled
+    assert world.result == 0, world.output
+
+
+@steps.step('the question evidence check fails, saying "{words}"')
+def evidence_fails(world, words):
+    assert world.result == 1 and words in world.output, world.output
 
 
 # ------------------------------------------------------------ claims
@@ -279,6 +364,19 @@ def unclaimed(world):
     world.change = change([])
 
 
+@steps.step("an unreviewed version bump that didn't start as a claim")
+def unclaimed_bump(world):
+    world.change = change([], task="Task: bump")
+
+
+@steps.step("the reviewer closes it, saying `physlib-frontier work --task bump` claims it")
+def closes_bump(world):
+    assert changelog.item_of(world.change) == changelog.BUMP
+    why = reviewer(world)._unclaimed_problem(world.change, changelog.settings(CFG))
+    assert why and why.startswith("Closed automatically: the version bump must start as a claim"), why
+    assert "`physlib-frontier work --task bump` claims it" in why, why
+
+
 @steps.step("the reviewer closes it")
 def closes(world):
     why = reviewer(world)._unclaimed_problem(world.change, changelog.settings(CFG))
@@ -331,6 +429,58 @@ def to_revise(world):
 @steps.step("the claim is out of revisions")
 def out_of_revisions(world):
     assert state(world)["state"] == "out_of_revisions", state(world)
+
+
+def keeping(world, changes):
+    world.reviewer = reviewer(world)
+    world.abandoned = {}
+    world.reviewer.gerrit = mock.Mock()
+    world.reviewer.gerrit.query = lambda *args, **kwargs: changes
+    world.reviewer.gerrit.abandon = lambda c, why: world.abandoned.__setitem__(c["_number"], why)
+
+
+@steps.step("a writer's claimed change was sent back 9 times and abandoned, then restored with a new patch set")
+def restored_for_good(world):
+    rounds = [verdict(10 * k, k, SENT_BACK) for k in range(1, 10)]
+    closing = message(100, changelog.ABANDON, "Abandoned\n\nAbandoned automatically. The reviewers sent it back 9 times.", 9)
+    world.change = change([*rounds, closing, message(110, changelog.RESTORE, "Restored", 9)], 10, claimed=True)
+    keeping(world, [world.change])
+
+
+@steps.step('a writer\'s claim on the question "{item}" lapsed with revisions left')
+def lapsed_claim(world, item):
+    lapsed = message(100, changelog.ABANDON, f"Abandoned\n\nAbandoned automatically. The claim lapsed. {changelog.LAPSED}", 2)
+    world.change = change([verdict(40, 2, SENT_BACK), lapsed], 2, claimed=True, task=f"Task: question\nQuestion: {item}")
+
+
+@steps.step('another writer claimed "{item}" in change {number}, and then the first change was restored')
+def claimed_since(world, item, number):
+    number = int(number)
+    other = change([], 1, wip=True, task=f"Task: question\nQuestion: {item}")
+    other["_number"], other["owner"] = number, {"_account_id": AUTHOR + 1}
+    other["messages"] = [message(120, changelog.CLAIM, f"Working on question {item}.", author=AUTHOR + 1)]
+    world.change["messages"].append(message(130, changelog.RESTORE, "Restored", 2))
+    keeping(world, [world.change, other])
+
+
+@steps.step("the reviewer keeps the claims")
+def keeps_claims(world):
+    world.reviewer.keep_claims()
+
+
+@steps.step("it abandons the change again, without reviewing it")
+def abandoned_again(world):
+    why = world.abandoned.get(world.change["_number"], "")
+    assert "closed this change for good" in why and "sent it back 9 times" in why, world.abandoned
+    assert changelog.closed_for_good(world.change, CFG), "the review loop would review it"
+
+
+@steps.step('it abandons the restored change again, saying change {number} claims "{item}" now')
+def abandoned_claimed(world, number, item):
+    number = int(number)
+    why = world.abandoned.get(world.change["_number"], "")
+    assert f"claimed by change {number}" in why, world.abandoned
+    assert "can't be restored" not in world.abandoned.get(number, ""), world.abandoned   # the claim that holds it stays
 
 
 # ------------------------------------------------------------ merging
@@ -786,6 +936,166 @@ def static_fails(world, what):
 @steps.step("the static security checks find nothing")
 def static_passes(world):
     assert world.found == [], world.found
+
+# ------------------------------------------------------------ trusted reviewers
+
+DESK_PAGES = {"Code": {"Basic.md": "rules"}}
+
+
+class FakeDeskKeys:
+    enabled = True
+    settings = {"arena_url": "https://arena"}
+    _token = "t"
+    server_id = "reviewer-1"
+
+
+class FakeKeyedAI:
+    provider, answered = "anthropic", True
+
+    def security_review(self, prompt, change):
+        return {"decision": "pass", "reason": ""}
+
+    def review_pages(self, prompt, handbooks, change):
+        return {(h, p): {"applies": True, "score": 5, "points": []} for h, items in handbooks.items() for p in items}
+
+    def credit(self):
+        return "on a key from @dana"
+
+    def finish(self):
+        pass
+
+
+def desk_world(world, answer):
+    """A reviewer whose Gerrit, git, sandbox and Arena are stand-ins, with a trusted reviewer answering `answer`."""
+    import base64
+    import desk
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    world.alice_key = Ed25519PrivateKey.generate()
+    alice_public = base64.b64encode(world.alice_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
+    r = reviewer(world)
+    r.state = mock.Mock(data={"reviewed": {}, "attempts": {}, "dependencies": {"k": True}})
+    r.gerrit = mock.Mock()
+    r.gerrit.get.return_value = {"messages": []}
+    r.gerrit.change_id.side_effect = lambda c: str(c["_number"])
+    r.repo = mock.Mock()
+    r.repo.changed_files.return_value = ["PhyslibFrontier/Optics/Mirror.lean"]
+    r.repo.diff.return_value = "+lemma mirror : True := trivial"
+    r.repo.file.return_value = None
+    r.tasks = TASKS
+    r.security_prompt, r.code_review_prompt = "security instructions", "review instructions"
+    r.sandbox = mock.Mock()
+    r.sandbox.dependencies.return_value = ("deps", None)
+    r.sandbox.ci.return_value = [types.SimpleNamespace(passed=True, name="build", timed_out=False, log_tail="")]
+    r.review_version = "abc123def4567890abcd1234"
+    r.ai = None
+    world.leased = []
+
+    def choose_key(change):
+        world.leased.append(change["_number"])
+        r.ai = FakeKeyedAI()
+        return True
+    r.choose_key = choose_key
+    r._submit = mock.Mock()
+    r.gerrit.get.side_effect = lambda path: {"current_revision": "abc"} if "CURRENT_REVISION" in path \
+        else {"messages": []}
+    r._chosen_handbooks = lambda task, works_on=None: (DESK_PAGES, None)
+    r.desk = desk.Desk({"desk": {"enabled": True, "take_seconds": 10, "answer_seconds": 60, "poll_seconds": 5,
+                                 "reviewers": [{"login": "alice", "public_key": alice_public}]}},
+                       FakeDeskKeys(), lambda message: None, clock=lambda: world.clock[0],
+                       sleep=lambda s: world.clock.__setitem__(0, world.clock[0] + s))
+    world.clock, world.posted = [0.0], {}
+
+    def arena(path, body):
+        if path.endswith("/available"):
+            return {"available": True}
+        if path.endswith("/jobs"):
+            world.posted = body
+            return {"id": "job-1"}
+        if path.endswith("/job"):
+            return answer(world)
+        return {}
+    r.desk._request = arena
+    world.reviewer = r
+
+
+def desk_answer(decision):
+    def answer(world):
+        import base64
+        import desk
+        payload = world.posted["payload"]
+        result = {"version": payload["version"], "backend": "claude", "model": "m",
+                  "security": {"decision": decision, "reason": "fine" if decision == "pass" else "IO"},
+                  "pages": {"Code": {"Basic.md": {"applies": True, "score": 5, "points": []}}}}
+        signed = base64.b64encode(world.alice_key.sign(desk.signed_text(world.posted["fingerprint"], "job-1", result))).decode()
+        return {"state": "done", "reviewer": "alice", "finished_at": START, "fingerprint": world.posted["fingerprint"],
+                "result": result, "signature": signed}
+    return answer
+
+
+@steps.step("a trusted reviewer, @alice, is online and passes the change")
+def alice_passes(world):
+    desk_world(world, desk_answer("pass"))
+
+
+@steps.step("a trusted reviewer, @alice, is online and blocks the change")
+def alice_blocks(world):
+    desk_world(world, desk_answer("block"))
+
+
+@steps.step("a trusted reviewer is online but never takes the change")
+def no_one_takes(world):
+    desk_world(world, lambda world: {"state": "open"})
+
+
+@steps.step("the reviewer reviews a change")
+def reviews_a_change(world):
+    c = change([], 1, task="Task: clean-up")
+    c["_number"], c["current_revision"] = 79, "abc"
+    with mock.patch.object(main, "dependency_files", return_value={"lake-manifest.json": "{}"}), \
+            mock.patch.object(main, "dependency_key", return_value="k"), \
+            mock.patch.object(main, "CHECKOUT", Path(tempfile.mkdtemp())), \
+            mock.patch.object(main, "LOGS", Path(tempfile.mkdtemp())):
+        world.reviewer.review(c)
+    world.review = world.reviewer.gerrit.post_review.call_args[0][2]
+
+
+@steps.step("no reviewer key was leased")
+def no_key(world):
+    assert world.leased == [], world.leased
+
+
+@steps.step("the change was built and its CI run on the server")
+def built(world):
+    assert world.reviewer.sandbox.ci.called
+
+
+@steps.step("nothing was built")
+def not_built(world):
+    assert not world.reviewer.sandbox.ci.called and not world.reviewer.sandbox.dependencies.called
+
+
+@steps.step("the review passes, naming @alice and when she finished")
+def passes_naming(world):
+    review = world.review
+    assert review["labels"] == {"Security-Check": 1, "Verified": 1, "Code-Review": 1}, review["labels"]
+    assert "trusted reviewer @alice" in review["message"] and "2026-12-17 10:00 UTC" in review["message"], review["message"]
+    assert main.MODEL_LINE.search(review["message"]), review["message"]
+
+
+@steps.step("the security check blocks it, naming @alice")
+def blocks_naming(world):
+    review = world.review
+    assert review["labels"] == {"Security-Check": -1}, review["labels"]
+    assert "trusted reviewer @alice" in review["message"], review["message"]
+
+
+@steps.step("a reviewer key was leased and the server did the checks itself")
+def leased(world):
+    assert world.leased == [79], world.leased
+    assert "on a key from @dana" in world.review["message"] and "@alice" not in world.review["message"]
+
 
 if LOADED:
     CFG = tomllib.loads((ROOT / "Reviewer" / "reviewer.toml").read_text())

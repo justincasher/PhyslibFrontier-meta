@@ -12,6 +12,9 @@ FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+# Its one package: checking trusted reviewers' signatures.
+COPY backend/requirements.txt ./backend/requirements.txt
+RUN pip install --no-cache-dir -r backend/requirements.txt
 COPY backend/ ./backend/
 COPY --from=web /web/dist/ ./web/dist/
 COPY server/entrypoint.sh /usr/local/bin/arena-entrypoint

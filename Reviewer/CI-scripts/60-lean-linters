@@ -2,4 +2,11 @@
 # Run Lean's environment linters (`#lint`) on the declarations in the changed files.
 # Runs lib/lean_linters.lean with the project's Lean environment; see that file.
 set -e
+changed="${CI_CHANGED_FILES:-/ci-input/changed-files.txt}"
+# With no library file changed there is nothing to lint, and lib/lean_linters.lean would say so only after
+# loading the whole library (18 s on the reviewer server, a minute on a laptop): say it here instead.
+if [ -f "$changed" ] && ! grep -Eq '^PhyslibFrontier(/.*)?\.lean$' "$changed"; then
+  echo "No declarations in the changed files to lint."
+  exit 0
+fi
 exec lake env lean --run "$(dirname "$0")/lib/lean_linters.lean"

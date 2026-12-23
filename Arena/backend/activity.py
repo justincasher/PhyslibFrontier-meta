@@ -103,7 +103,7 @@ def body_of(text: str) -> str:
     return re.sub(r"^Patch Set \d+:[^\n]*\n*", "", text).strip()
 
 
-KEY_CREDIT = re.compile(r"^AI reviewer: \S+ \(\w+\), (on (?:a key|keys|a contributed key|\d+ contributed keys)[^\n]*)$",
+KEY_CREDIT = re.compile(r"^AI reviewer: \S+ \(\w+\), (on (?:a key|keys|a contributed key|\d+ contributed keys|the computer of trusted reviewer)[^\n]*)$",
                         re.MULTILINE)
 
 
@@ -159,7 +159,8 @@ def events_of(change: dict, changelog=None) -> list[dict]:
             failed = any(value.startswith("-") for value in votes.values())
             # Who contributed the key the review used, from its last line ("…, on a key from @alice"). Only on a
             # review that voted: only the reviewer servers can vote, so no one else can claim the credit.
-            credit = KEY_CREDIT.search(text) if parts else None
+            # Only the message's last line, the reviewer's own (a point's text above it can't pose as it).
+            credit = KEY_CREDIT.search(text.rstrip().splitlines()[-1]) if parts and text.strip() else None
             events.append({"at": at, "kind": "sent_back" if failed else "review", "icon": "return" if failed else "check",
                            "text": (("Reviewed: " + ", ".join(parts)) if parts else "Reviewer: no vote, a person needs to look")
                                    + (f" · {credit.group(1)}" if credit else ""),
@@ -187,10 +188,12 @@ def shape(change: dict, public_url: str, project: str, changelog=None, config: d
     votes = votes_of(change)
     status, status_text = status_of(change, votes)
     claim = progress = None
+    needs_person = None
     if changelog is not None:
         claim = changelog.claim_state(change, config, now or time.time())
         if change.get("status") == "NEW":
             progress = changelog.progress(change)
+            needs_person = person_needed(change, changelog)
     if change.get("status") == "NEW" and change.get("work_in_progress"):
         status, status_text = "working", "Being worked on" if claim else "Work in progress"
     elif progress:
@@ -209,6 +212,7 @@ def shape(change: dict, public_url: str, project: str, changelog=None, config: d
         "paper": papers[-1] if papers else None,
         "kind": TASK_KINDS.get(task, task or "No task"),
         "author": (commit.get("author") or {}).get("name"),
+        "owner": (change.get("owner") or {}).get("username"),
         "patch_set": revision.get("_number", 1),
         "votes": votes,
         "created": gerrit_time(change["created"]),
@@ -216,7 +220,26 @@ def shape(change: dict, public_url: str, project: str, changelog=None, config: d
         "events": events_of(change, changelog),
         "claim": claim,
         "progress": progress,
+        "revision": change.get("current_revision"),
+        # The reviewer couldn't vote on its current patch set (why, in its words), or None.
+        "needs_person": needs_person,
     }
+
+
+def person_needed(change: dict, changelog) -> str | None:
+    """Why the reviewer gave no verdict on a change's current patch set ("a person needs to look at it"), or
+    None: its latest review of that patch set neither passed nor sent it back. Only the reviewer servers'
+    messages count (changelog.trusted)."""
+    if change.get("work_in_progress"):
+        return None
+    patch_set = changelog.current_patch_set(change)
+    latest = next((v for v in reversed(changelog.verdicts(change)) if v["patch_set"] == patch_set), None)
+    if latest is None or latest["passed"] or latest["failed"]:
+        return None
+    said = next((m.get("message", "") for m in reversed(changelog.messages(change))
+                 if m.get("tag") == changelog.REVIEWER and m.get("_revision_number") == patch_set), "")
+    lines = [line for line in said.splitlines()[1:] if line.strip() and not line.startswith("AI reviewer:")]
+    return (" ".join(lines[:2]) or "The reviewer couldn't vote on it.")[:400]
 
 
 class Activity:
@@ -242,6 +265,11 @@ class Activity:
                     self.error = f"Couldn't read the changes from the Core server ({error})."
                 self._fetched_at = self.clock()
             return self._changes
+
+    def refresh(self) -> None:
+        """Read the changes afresh on the next request (after the Arena changed one)."""
+        with self._lock:
+            self._fetched_at = None
 
     def _fetch(self) -> list[dict]:
         params = [("q", f"project:{self.project} -age:{DAYS}d"), ("n", "100"), ("o", "LABELS"),

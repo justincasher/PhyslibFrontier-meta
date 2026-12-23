@@ -8,7 +8,7 @@ from collections import Counter
 
 from pipeline import daily_activity
 
-CI_STEPS = {"build", "10-copyright", "20-style", "30-module-docs", "40-root-imports",
+CI_STEPS = {"build", "10-copyright", "20-style", "30-module-docs", "35-reference-keys", "40-root-imports",
             "45-file-location", "50-no-theorems", "60-lean-linters", "80-question-evidence"}
 
 LABELS = ("Security-Check", "Verified", "Code-Review")

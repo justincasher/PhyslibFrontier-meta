@@ -5,4 +5,13 @@ if [ ! -x "$WRITER_DIR/.venv/bin/python" ]; then
   echo "The writer isn't set up yet. Run ./Writer/setup first." >&2
   exit 1
 fi
+# A terminal that sets macOS's malloc settings (VS Code's, and Claude Code's, set MallocNanoZone and
+# MallocSpaceEfficient; others set MallocStackLogging) can make every command the writer starts print
+# "Python(…) MallocStackLogging: can't turn off malloc stack logging because it was not enabled.": harmless, but
+# noise. The writer needs none of them. Unset with the shell alone: a command run here to find them would print it too.
+unset MallocNanoZone MallocSpaceEfficient MallocStackLogging MallocStackLoggingNoCompact MallocStackLoggingDirectory \
+  MallocStackLoggingLite MallocLogFile MallocScribble MallocPreScribble MallocGuardEdges MallocDoNotProtectPrelude \
+  MallocDoNotProtectPostlude MallocCheckHeapStart MallocCheckHeapEach MallocCheckHeapSleep MallocCheckHeapAbort \
+  MallocErrorAbort MallocCorruptionAbort MallocHelp MallocMaxMagazines MallocLargeCache MallocProbGuard \
+  MallocZeroOnFree MallocTracing
 exec "$WRITER_DIR/.venv/bin/python" "$WRITER_DIR/writer/main.py" "$@"

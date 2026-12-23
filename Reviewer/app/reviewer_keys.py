@@ -223,7 +223,14 @@ class ReviewerKeys:
             raise KeyRefused(outcome["refused"])
         if "unavailable" in outcome:
             raise ReviewUnavailable(outcome["unavailable"])
+        if "provider_error" in outcome:
+            raise ProviderError(outcome["provider_error"])
         raise RuntimeError(outcome.get("error", "the key process failed"))
+
+
+class ProviderError(Exception):
+    """The AI provider failed in a way that is neither clearly the key's nor the change's (an unrecognised
+    refusal, an outage): the key rests, and the change is tried again later without counting as a crash."""
 
 
 class NoKey(Exception):
@@ -272,6 +279,11 @@ class KeyedAI:
                 self.log(f"Reviewer keys: key {self.lease.id[:8]}… {problem.state}: {problem.message}")
                 self.keys.report(self.lease, problem.state, problem.message, used=self.calls > 0)
                 self._switch()
+            except ProviderError as error:
+                self.log(f"Reviewer keys: key {self.lease.id[:8]}… failed: {error}")
+                self.keys.report(self.lease, "error", str(error)[:300], used=self.calls > 0)
+                self.lease = None   # reported: finish() mustn't report it again
+                raise
             except KeyRefused as why:
                 self.log(f"Reviewer keys: off. The key process can't keep a decrypted key safe on this server ({why}).")
                 self.keys.enabled = False

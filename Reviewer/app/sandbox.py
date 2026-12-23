@@ -230,13 +230,19 @@ def _github_json(url: str) -> dict:
 
 
 def check_revisions_upstream(manifest_text: str, fetch=_github_json) -> None:
-    """Every package must be pinned to a commit already on its repository's default branch.
+    """Every package must be pinned to a commit already on its repository's default branch, or in the
+    release it names: a package whose `inputRev` is a release tag (like `v4.37.1`) may be pinned to a commit
+    that tag contains.
 
     The allowed sources are whole GitHub organisations, whose branches and pull
     requests (including commits from forks, which GitHub also serves through
     the upstream repository) hold code nobody has reviewed. The download step
     runs that code with network access, so only code that upstream has
-    already merged is accepted. Runs in the reviewer, never in the sandbox.
+    already merged, or released, is accepted. A release can be off the default
+    branch: Mathlib tags each release on a commit of its own that only moves
+    the toolchain, and Physlib pins Mathlib to that tag. Only the upstream
+    repository's own tags count (a fork's never show through it), and only
+    release-shaped ones. Runs in the reviewer, never in the sandbox.
     """
     try:
         manifest = json.loads(manifest_text)
@@ -251,12 +257,26 @@ def check_revisions_upstream(manifest_text: str, fetch=_github_json) -> None:
         branch = fetch(f"https://api.github.com/repos/{owner}/{repo}").get("default_branch")
         if not branch:
             raise DependencyError(f"Package `{name}`: the repository {owner}/{repo} wasn't found on GitHub.")
-        compare = fetch(f"https://api.github.com/repos/{owner}/{repo}/compare/{rev}..."
-                        f"{urllib.parse.quote(branch, safe='')}?per_page=1")
-        # "ahead" or "identical": the default branch contains the pinned commit.
-        if compare.get("status") not in ("ahead", "identical"):
-            raise DependencyError(f"Package `{name}` is pinned to {rev[:12]}, which isn't on the `{branch}` branch "
-                                  f"of {owner}/{repo}. Only commits upstream has merged are allowed.")
+        if _contains(fetch, owner, repo, branch, rev):
+            continue
+        release = package.get("inputRev", "")
+        if RELEASE_TAG.fullmatch(release) and _contains(fetch, owner, repo, f"refs/tags/{release}", rev):
+            continue
+        raise DependencyError(f"Package `{name}` is pinned to {rev[:12]}, which isn't on the `{branch}` branch "
+                              f"of {owner}/{repo}" + (f", nor in its release `{release}`" if RELEASE_TAG.fullmatch(release)
+                                                      else "") +
+                              ". Only commits upstream has merged or released are allowed.")
+
+
+RELEASE_TAG = re.compile(r"v\d+\.\d+\.\d+(-rc\d+)?")
+
+
+def _contains(fetch, owner: str, repo: str, ref: str, rev: str) -> bool:
+    """Whether `ref` (a branch, or refs/tags/<tag>) of owner/repo contains the commit `rev`: comparing from the
+    commit to it is "ahead" or "identical". A tag that doesn't exist compares as nothing."""
+    compare = fetch(f"https://api.github.com/repos/{owner}/{repo}/compare/{rev}..."
+                    f"{urllib.parse.quote(ref, safe='/')}?per_page=1")
+    return compare.get("status") in ("ahead", "identical")
 
 
 def check_dependency_files(files: dict[str, str], deps: dict) -> None:
@@ -409,7 +429,19 @@ class Sandbox:
         # minutes, and about 20 s without it. It only copies trusted files from the read-only
         # dependencies volume, into a .lake made afresh (whatever the change put at .lake is deleted
         # first, so nothing of the change's is followed or used); the build itself runs under gVisor.
-        copy = "rm -rf /work/.lake && mkdir -p /work/.lake/packages && cp -a /deps/. /work/.lake/packages/"
+        # The packages the build never writes to (`read_only_packages`: Mathlib, 7.3 of the 8.3 GB) aren't
+        # copied: the build mounts them read-only straight from the dependencies volume, which no change
+        # can alter at all, and which saves about 30 s a build (the copy, and gVisor reading a read-only
+        # mount faster). Lake writes only into packages that cache their artifacts (Physlib does), and
+        # into the project's own .lake/build.
+        read_only = self.read_only_packages()
+        copy = ("rm -rf /work/.lake && mkdir -p /work/.lake/packages && "
+                + "".join(f"{{ [ -d /deps/{name} ] || {{ echo 'The dependencies have no package {name}, which "
+                          f"[ci] read_only_packages names.'; exit 1; }}; }} && " for name in read_only)
+                + ("find /deps -mindepth 1 -maxdepth 1 " + "".join(f"! -name {name} " for name in read_only)
+                   + "-exec cp -a -t /work/.lake/packages/ {} + && " if read_only else "cp -a /deps/. /work/.lake/packages/ && ")
+                + "".join(f"mkdir /work/.lake/packages/{name} && " for name in read_only)
+                + "true")
         mounts = [work, f"type=volume,src={deps_volume},dst=/deps,readonly"]
         if main_build:
             # The target branch's build output, as a head start: Lake rebuilds every module whose source
@@ -423,8 +455,17 @@ class Sandbox:
             return steps
         steps.append(self._step("build", ci["build_command"], network="none", workdir="/work",
                                 timeout_minutes=ci["build_timeout_minutes"], log=log_dir / "build.log",
-                                mounts=[work, elan]))
+                                mounts=[work, elan, *(f"type=volume,src={deps_volume},dst=/work/.lake/packages/{name},"
+                                                      f"readonly,volume-subpath={name}" for name in read_only)]))
         return steps
+
+    def read_only_packages(self) -> list[str]:
+        """The packages the build mounts read-only instead of copying ([ci] read_only_packages): plain names only."""
+        names = list(self.cfg["ci"].get("read_only_packages", []))
+        for name in names:
+            if not NAME_CHARS.fullmatch(name) or name.startswith("."):
+                raise ValueError(f"[ci] read_only_packages: `{name}` isn't a package name.")
+        return names
 
     def build_main(self, deps_volume: str, log_dir: Path, main_build: bool) -> bool:
         """Build the target branch, already exported to the checkout by the caller, in the sandbox, as a

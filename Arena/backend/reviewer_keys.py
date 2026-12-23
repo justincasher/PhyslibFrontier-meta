@@ -225,6 +225,24 @@ class ReviewerKeys:
                  "total_reviews": r["total_reviews"], "resting_until": self._resting_until(r),
                  "uses": uses[r["id"]]} for r in rows]
 
+    def counts_by_owner(self) -> dict[str, int]:
+        with closing(self._connect()) as conn:
+            return dict(conn.execute("SELECT owner, COUNT(*) FROM reviewer_keys GROUP BY owner"))
+
+    def everyone(self) -> list[dict]:
+        """Every key, for the maintainers: whose it is and how its owner set it up, with what it has done, by
+        owner then newest first. Never the ciphertext, nor even the last characters of the key."""
+        day = today(self.clock())
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT k.*, COALESCE(d.reviews, 0) AS reviews_today FROM reviewer_keys k LEFT JOIN reviewer_key_days d "
+                "ON d.key = k.id AND d.day = ? ORDER BY lower(k.owner), k.created_at DESC", (day,)).fetchall()
+        return [{"owner": r["owner"], "provider": r["provider"], "scope": r["scope"], "daily_limit": r["daily_limit"],
+                 "named": bool(r["named"]), "paused": bool(r["paused"]), "state": r["state"], "message": r["message"],
+                 "created_at": r["created_at"], "last_used": r["last_used"], "reviews_today": r["reviews_today"],
+                 "total_reviews": r["total_reviews"], "resting_until": self._resting_until(r),
+                 "usable": self._usable(r)} for r in rows]
+
     def update(self, owner: str, payload: dict) -> None:
         """Change a key's daily limit, pause or resume it, or try a failed key again."""
         key_id = payload.get("id")

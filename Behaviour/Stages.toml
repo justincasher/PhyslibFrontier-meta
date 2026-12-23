@@ -6,14 +6,15 @@
 [[stage]]
 key = "waiting"
 name = "Choosing work"
-about = "How a writer picks what to do next, and how claims keep two writers off one goal."
+about = "How a writer picks what to do next, and how claims keep two writers off one goal, or off the version bump."
 rules = [
   "Writer: A change that needs work comes before new work",
   "Writer: Choosing new work",
+  "Writer: One writer at a time on the version bump",
   "Writer: One writer per question, direction or paper",
   "Writer: Coming back to a claim that lapsed",
   "Writer: Only code I uploaded, or that passed the security check, runs on my computer",
-  "Reviewer: Claims on a question, direction or paper",
+  "Reviewer: Claims on a question, direction, paper or the version bump",
 ]
 
 [[stage]]
@@ -37,6 +38,8 @@ rules = [
   "Reviewer: Static security checks, before anything is built",
   "Reviewer: A change may only touch the files its task allows",
   "Reviewer: A writer's change may only mark its goal finished",
+  "Reviewer: A question's challenge and solution are a pair",
+  "Reviewer: Trusted reviewers do the AI checks on their own computer",
   "Reviewer: One model reviews a change from start to finish",
   "Reviewer: Reviewer keys",
 ]

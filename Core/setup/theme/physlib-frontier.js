@@ -113,7 +113,7 @@ class PhyslibFrontierWordmark extends HTMLElement {
       :host { display: inline-flex; align-items: baseline; white-space: nowrap; }
       .name {
         color: var(--header-text-color);
-        font: 550 22px/1 var(--header-font-family);
+        font: 600 22px/1 var(--header-font-family);
         letter-spacing: -0.04em;
       }
       .lib { font-family: var(--monospace-font-family); color: var(--physlib-wordmark); }

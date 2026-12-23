@@ -14,7 +14,7 @@ The Core is set up separately, from [`Core/server`](../../Core/server). It can r
 | [`.env.example`](.env.example) | Every setting, explained. | add a setting |
 | [`lib/common.sh`](lib/common.sh), [`update`](update), [`compose.ports.yaml`](compose.ports.yaml) | Plumbing shared with the Core. Identical copies live in [`Core/server`](../../Core/server); a GitHub check fails if they differ. | change both copies together |
 
-The Arena's own code is in [`../backend`](../backend) and [`../public`](../public); see [`Arena/README.md`](../README.md).
+The Arena's own code is in [`../backend`](../backend) and [`../web`](../web); see [`Arena/README.md`](../README.md).
 
 ## What you need
 

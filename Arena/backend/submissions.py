@@ -157,6 +157,17 @@ class Submissions:
         return self._rows("SELECT * FROM submissions WHERE created_at >= ? OR decided_at >= ? "
                           "ORDER BY created_at DESC LIMIT 200", since, since)
 
+    def counts_by_author(self) -> dict[str, dict[str, int]]:
+        """How many proposals each person has made, and how many were approved, by login."""
+        found: dict[str, dict[str, int]] = {}
+        with closing(self._connect()) as conn:
+            for author, status, count in conn.execute("SELECT author, status, COUNT(*) FROM submissions GROUP BY author, status"):
+                person = found.setdefault(author, {"proposals": 0, "approved": 0})
+                person["proposals"] += count
+                if status == "approved":
+                    person["approved"] += count
+        return found
+
     def by_author(self, author: str) -> list[Submission]:
         return self._rows("SELECT * FROM submissions WHERE author = ? ORDER BY created_at DESC LIMIT 100", author)
 

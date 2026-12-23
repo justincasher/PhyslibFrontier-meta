@@ -48,6 +48,31 @@ Feature: What the reviewer does
       When the reviewer checks which question's evidence it cleans up
       Then it fails, saying one question at a time
 
+    Scenario: The version bump may fix the proofs in questions' solutions
+      Given a change for the task "bump" that changes "Questions/q1/Evidence/Solution.lean" and "Questions/q2/Evidence/Solution.lean"
+      When the reviewer checks what it touches
+      Then nothing is wrong
+
+    Scenario: Fixing several questions' solutions isn't cleaning up their evidence
+      Given a change for the task "bump" that changes "Questions/q1/Evidence/Solution.lean" and "Questions/q2/Evidence/Solution.lean"
+      When the reviewer checks which question's evidence it cleans up
+      Then nothing is wrong
+
+    Scenario: The version bump may keep questions' challenges compiling
+      Given a change for the task "bump" that changes "Questions/q1/Evidence/Challenge.lean" and "Questions/q2/Evidence/Challenge.lean"
+      When the reviewer checks what it touches
+      Then nothing is wrong
+
+    Scenario: Fixing several questions' challenges isn't cleaning up their evidence
+      Given a change for the task "bump" that changes "Questions/q1/Evidence/Challenge.lean" and "Questions/q2/Evidence/Solution.lean"
+      When the reviewer checks which question's evidence it cleans up
+      Then nothing is wrong
+
+    Scenario: The version bump can't change a question's other files
+      Given a change for the task "bump" that changes "lakefile.toml" and "Questions/q1/Evidence/Basic.md"
+      When the reviewer checks what it touches
+      Then it fails, listing "Questions/q1/Evidence/Basic.md"
+
   Rule: A writer's change may only mark its goal finished
 
     A goal's status is one word in its Status file, "ongoing" or "finished"; a goal without one is
@@ -94,7 +119,7 @@ Feature: What the reviewer does
       When the reviewer checks what it touches
       Then nothing is wrong
 
-  Rule: Claims on a question, direction or paper
+  Rule: Claims on a question, direction, paper or the version bump
 
     Scenario: A claim lasts an hour
       Given a writer claimed a question 59 minutes ago
@@ -118,9 +143,52 @@ Feature: What the reviewer does
       Given an unreviewed change for a question that didn't start as a claim
       Then the reviewer closes it
 
+    Scenario: A version bump that didn't start as a claim is closed
+      Given an unreviewed version bump that didn't start as a claim
+      Then the reviewer closes it, saying `physlib-frontier work --task bump` claims it
+
     Scenario: A claimed change sent back after its last revision is abandoned
       Given a writer's claimed change was sent back 9 times
       Then the claim is out of revisions
+
+    Scenario: A change closed for good stays closed, even if someone restores it
+      Given a writer's claimed change was sent back 9 times and abandoned, then restored with a new patch set
+      When the reviewer keeps the claims
+      Then it abandons the change again, without reviewing it
+
+    Scenario: A lapsed claim can't be restored once another writer has claimed its question
+      Given a writer's claim on the question "q" lapsed with revisions left
+      And another writer claimed "q" in change 80, and then the first change was restored
+      When the reviewer keeps the claims
+      Then it abandons the restored change again, saying change 80 claims "q" now
+
+  Rule: Trusted reviewers do the AI checks on their own computer
+
+    A maintainer can make someone a trusted reviewer. While their writer runs `physlib-frontier review`, it is
+    online on PhyslibArena, and the reviewer server hands them a change's security check and code review: the
+    change as text, with the prompts and handbook pages the server would use itself. The server keeps
+    everything that runs the change's code, and builds it only if their security check passed. It uses their
+    answer only for exactly what it asked and from its own review version, names them on the review, and does
+    the checks itself whenever no one answers.
+
+    Scenario: A trusted reviewer online does the AI checks, and the server builds and votes
+      Given a trusted reviewer, @alice, is online and passes the change
+      When the reviewer reviews a change
+      Then no reviewer key was leased
+      And the change was built and its CI run on the server
+      And the review passes, naming @alice and when she finished
+
+    Scenario: A change a trusted reviewer's security check blocks is never built
+      Given a trusted reviewer, @alice, is online and blocks the change
+      When the reviewer reviews a change
+      Then nothing was built
+      And the security check blocks it, naming @alice
+
+    Scenario: When no trusted reviewer answers, the server does the checks on a reviewer key
+      Given a trusted reviewer is online but never takes the change
+      When the reviewer reviews a change
+      Then a reviewer key was leased and the server did the checks itself
+      And the change was built and its CI run on the server
 
   Rule: Only the reviewer servers' accounts speak for the reviewer
 
@@ -256,6 +324,34 @@ Feature: What the reviewer does
       Given a review in which the model answered
       When the reviewer posts its verdict
       Then the verdict ends by naming the model
+
+  Rule: A question's challenge and solution are a pair
+
+    CI compiles a question's `Challenge.lean`, its lemmas proved by `sorry`, and its `Solution.lean`, which
+    must prove the same lemmas with the same statements; a Lean checker compares the two (here it is stood in
+    for, and so is `lake`).
+
+    Scenario: A change to a question's solution compiles its challenge too
+      Given the questions "q1" and "q2", each with a challenge and a solution
+      When CI checks the question evidence of a change to "Questions/q1/Evidence/Solution.lean"
+      Then the challenge and the solution of "q1" are compiled, and nothing of "q2"
+
+    Scenario: A change to the library checks every question's evidence
+      Given the questions "q1" and "q2", each with a challenge and a solution
+      When CI checks the question evidence of a change to "PhyslibFrontier/QFT/Basic.lean"
+      Then the challenge and the solution of "q1" are compiled
+      And the challenge and the solution of "q2" are compiled
+
+    Scenario: A solution with no challenge fails
+      Given the question "q1" with a solution but no challenge
+      When CI checks the question evidence of a change to "Questions/q1/Evidence/Solution.lean"
+      Then the question evidence check fails, saying "has no `Challenge.lean` beside it"
+
+    Scenario: A solution that proves a different statement fails
+      Given the questions "q1" and "q2", each with a challenge and a solution
+      And the checker finds that "foo" in the solution of "q1" "doesn't prove the same statement as in Challenge.lean"
+      When CI checks the question evidence of a change to "Questions/q1/Evidence/Solution.lean"
+      Then the question evidence check fails, saying "`foo` doesn't prove the same statement"
 
   Rule: Static security checks, before anything is built
 

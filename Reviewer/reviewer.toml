@@ -12,6 +12,7 @@ branch = "main"
 poll_seconds = 60           # how often to look for new patch sets
 submit = true               # submit a change once its votes allow it
 max_attempts = 3            # give up on a patch set after this many crashed reviews
+max_provider_errors = 4     # or after this many AI provider failures (tried again after 10, 20, 30... minutes)
 # Once a day, abandon open changes this server has reviewed that have had no
 # activity (no new patch set, vote or comment) for this many days, so the
 # queue shows only live work. Anyone can restore one. 0 turns this off.
@@ -52,6 +53,31 @@ updates = 4
 # when it starts). Each key's owner sets how many reviews a day it may do.
 [reviewer_keys]
 arena_url = "https://arena.physlib.io/"
+
+# Trusted reviewers (app/desk.py): when one is online on PhyslibArena, this server hands them a change's
+# security check and code review, which they do on their own computer (`physlib-frontier review`), reading
+# the change as text only; the build and CI always run here. If no one takes the job within take_seconds,
+# or the answer doesn't come within answer_seconds of taking it, or it can't be used, the server does both
+# checks itself. Needs this server registered with the Arena for reviewer keys (its token).
+[desk]
+enabled = true
+take_seconds = 120
+answer_seconds = 900
+poll_seconds = 5
+# Whether a trusted reviewer's answer counts for a change they uploaded themselves (write-review, and review
+# --self-review-only). CI still runs here either way.
+allow_own_changes = true
+# The trusted reviewers' public keys. An answer counts only if it is signed by the key listed for the reviewer
+# who gave it, so PhyslibArena can't make one; the Arena also checks their requests against these keys. A
+# trusted reviewer runs `physlib-frontier review --public-key`, which prints the line and a link that opens an issue
+# asking for it; a maintainer adds the line here. Someone reviewing from several computers has one line for each,
+# with that computer's key; removing a line stops only that computer.
+#   { login = "alice", public_key = "<44 characters>" },
+reviewers = [
+  { login = "jstoobysmith", public_key = "80EmK6Nwq6iM6/0UyI1sjieoOf3vCGgxwMHql5zO4Pc=" },
+  { login = "jstoobysmith", public_key = "wu+o/JcHj0y3hOlCfEdROQ2g3OIEF8Ma3h8Jv8jQjbo=" },
+  { login = "TomOleDiem", public_key = "oklINi3egB3m8J3bg/+zo4RGy6O+iSjxk8WJGAyqx3w=" },
+]
 
 # The votes this reviewer casts. Each label runs from -1 to +1
 # (Core/project.config). A change merges only when every label has a +1
@@ -107,11 +133,17 @@ keep = 3                    # how many dependency sets to keep on disk
 build_command = ["env", "LEAN_ABORT_ON_PANIC=1", "lake", "build", "--iofail"]
 build_timeout_minutes = 60
 script_timeout_minutes = 30
-script_parallel = 4         # CI scripts run at once, each in its own container (they only read the checkout)
+script_parallel = 12        # CI scripts run at once, each in its own container (they only read the checkout): all
+                            # of them, so the two slow ones (60, 80) start as soon as the build ends
 cpus = 16                   # of the reviewer server's 172: Lean compiles independent modules in parallel
 memory = "64g"
 pids = 512
 log_lines = 60              # lines of a failing step's output posted as feedback
+# Packages the build never writes to, mounted read-only from the downloaded dependencies instead of
+# copied into each build: Mathlib is 7.3 of the 8.3 GB, and not copying it saves about 30 s a review.
+# A package Lake caches artifacts into (Physlib, whose lakefile sets enableArtifactCache) must not be
+# listed: its build would fail on the read-only files. Needs Docker 26 or later (volume-subpath).
+read_only_packages = ["mathlib"]
 
 # The AI reviews run only once CI passes. The model reads the change as
 # text and has no tools. `model` is the one for Anthropic keys.
@@ -147,6 +179,7 @@ handbook_refresh_hours = 24
 physlib_exclude = [
   "PhyslibAlpha.md",   # about what PhyslibAlpha, a different project, accepts
   "Linters.md",       # the linters it describes already run in CI (CI-scripts)
+  "ConstantsAndUnits.md",   # not used for PhyslibFrontier's reviews
 ]
 
 # The handbooks. Each is the .md files in its folder. The Code handbook also

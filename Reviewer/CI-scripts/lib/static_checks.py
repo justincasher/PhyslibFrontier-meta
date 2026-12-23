@@ -61,9 +61,11 @@ def from_source(source: Path, paths: list[str], base: Path | None = None) -> lis
 
 # ------------------------------------------------------------ the rules
 
-MODS = r"(?:(?:private|protected|scoped|local|noncomputable|partial|unsafe|nonrec)\s+)*"
-ATTRS = r"(?:@\[[^\]]*\]\s*)?"
-DECL = rf"^[ \t]*{ATTRS}{MODS}"
+MODS = r"(?:(?:private|protected|scoped|local|noncomputable|partial|unsafe|nonrec|public|meta)\s+)*"
+ATTRS = r"(?:@\[[^\]]*\]\s*)*"
+# Where a declaration can start: at the start of a line, after `in` (`open Lean in axiom …`, `set_option … in`),
+# or after a comment (`/-- doc -/ axiom …`).
+DECL = rf"(?:^|\bin\b|-/)[ \t]*{ATTRS}{MODS}"
 
 # In Lean files, matched anywhere, comments included.
 LEAN_RULES = [
@@ -71,11 +73,15 @@ LEAN_RULES = [
     (r"#eval\b", "`#eval` runs code while Lean compiles the file"),
     (r"#exit\b", "`#exit` stops Lean checking the rest of the file"),
     (r"\brun_(?:cmd|elab|meta)\b", "`run_cmd`, `run_elab` and `run_meta` run code while Lean compiles the file"),
-    (rf"{DECL}(?:builtin_)?initialize\b", "`initialize` runs code when the module is imported"),
-    (rf"{DECL}elab(?:_rules)?\b", "a new elaborator (`elab`, `elab_rules`) runs code while Lean compiles"),
+    (r"\brun_tac\b|\bby_elab\b", "`run_tac` and `by_elab` run code written inside a proof while Lean compiles the file"),
+    # These words, wherever they appear: what may come before them in a command is too varied to list.
+    (r"\b(?:builtin_)?initialize\b", "`initialize` runs code when the module is imported"),
+    (r"\belab(?:_rules)?\b", "a new elaborator (`elab`, `elab_rules`) runs code while Lean compiles"),
+    (r"\b(?:builtin_)?d?simproc(?:_decl|_pattern)?\b|\bdelab\b",
+     "a simplification procedure or delaborator (`simproc`, `dsimproc`, `delab`) runs code while Lean compiles"),
     (r"\b(?:CoreM|MetaM|TermElabM|CommandElabM|TacticM)\b", "metaprogramming (`MetaM`, `TacticM`, ...) runs code while Lean compiles"),
     (r"\b(?:addDecl|addAndCompile|modifyEnv|setEnv)\b", "changing the environment from code adds declarations not written in source"),
-    (r"(?:@\[|\battribute\s*\[)[^\]]*\b(?:tactic|command_elab|term_elab|init|builtin_init|builtin_\w+)\b",
+    (r"(?:@\[|\battribute\s*\[)[^\]]*\b(?:tactic|command_elab|term_elab|init|builtin_init|builtin_\w+|norm_num|positivity)\b",
      "an attribute that registers code to run while Lean compiles or imports"),
     # 2. Input, output and the operating system.
     (r"\b(?:IO|EIO|BaseIO)\b", "`IO` (input, output and the operating system)"),

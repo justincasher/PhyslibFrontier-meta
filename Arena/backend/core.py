@@ -54,7 +54,11 @@ def status_of(folder: Path) -> str:
 
 
 class CoreError(Exception):
-    """The Core server couldn't be reached or refused a request."""
+    """The Core server couldn't be reached or refused a request (`status`: its HTTP status, if it answered)."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass
@@ -260,7 +264,7 @@ class Core:
             with urllib.request.urlopen(request, timeout=60) as response:
                 text = response.read().decode()
         except urllib.error.HTTPError as error:
-            raise CoreError(f"The Core server refused the change (HTTP {error.code}).") from None
+            raise CoreError(f"The Core server refused the change (HTTP {error.code}).", error.code) from None
         except (urllib.error.URLError, OSError):
             raise CoreError("The Core server couldn't be reached.") from None
         text = text.removeprefix(")]}'")
@@ -292,6 +296,36 @@ class Core:
         self._rest("POST", f"changes/{change_id}/edit:publish", {"notify": "NONE"})
         self._rest("POST", f"changes/{change_id}/ready", {})
         return f"{self.public_url}c/{urllib.parse.quote(self.project)}/+/{change['_number']}"
+
+    def _change(self, number: int) -> str:
+        return urllib.parse.quote(f"{self.project}~{int(number)}", safe="")
+
+    def withdraw(self, number: int, message: str) -> None:
+        """Abandon one of the Arena's own changes."""
+        if not self.can_write:
+            raise CoreError("The Arena has no Gerrit account set up, so it can't change anything on the Core server.")
+        self._rest("POST", f"changes/{self._change(number)}/abandon", {"message": message, "notify": "NONE"})
+
+    def review_again(self, number: int, line: str) -> str:
+        """Give one of the Arena's own changes a new patch set with the same files, so the reviewers review it
+        afresh: brought up to date with the branch if it can be, otherwise with `line` (a commit footer) in its
+        commit message, replacing any earlier such line. Returns how ("rebased" or "message")."""
+        if not self.can_write:
+            raise CoreError("The Arena has no Gerrit account set up, so it can't change anything on the Core server.")
+        change = self._change(number)
+        try:
+            self._rest("POST", f"changes/{change}/rebase", {})
+            return "rebased"
+        except CoreError as error:
+            if error.status != 409:   # 409: already up to date (or it can't be rebased cleanly)
+                raise
+        message = self._rest("GET", f"changes/{change}/message")["full_message"]
+        key = line.split(":", 1)[0] + ":"
+        lines = [l for l in message.rstrip("\n").split("\n") if not l.startswith(key)]
+        at = next((i for i, l in enumerate(lines) if l.startswith("Change-Id:")), len(lines))
+        lines.insert(at, line)
+        self._rest("PUT", f"changes/{change}/message", {"message": "\n".join(lines) + "\n", "notify": "NONE"})
+        return "message"
 
     def files_under(self, folder: str) -> list[str]:
         """The files under a folder on the main branch, as the Arena's copy has it."""

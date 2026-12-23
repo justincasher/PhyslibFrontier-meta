@@ -25,7 +25,13 @@ FLOW_SECONDS = 10 * 60
 SESSION_SECONDS = 7 * 24 * 60 * 60
 TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 LOGIN = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})')
-RETURN_HASH = re.compile(r'#(?:home|workflow|activity|reviewing|behaviour|goals|directions|submit|mine|mine/reviewer-keys|review|about|papers|question/[a-z0-9-]{1,64}|goal/[a-z0-9-]{1,64}|direction/[a-z0-9-]{1,64}|paper/[A-Za-z0-9._-]{1,64})')
+# Keep the return destination on the Arena, including its goal and handbook deep links.
+RETURN_HASH = re.compile(
+    r'#(?:home|activity|workflow|goals|directions|submit|mine|mine/reviewer-keys|review|maintainer|about|propose|writer|technical|papers'
+    r'|(?:question|goal|direction)/[a-z0-9-]{1,64}|paper/[A-Za-z0-9._-]{1,64}'
+    r'|behaviour(?:/[A-Za-z0-9_-]{1,128})?'
+    r'|(?:reviewing|handbooks)(?:/[A-Za-z0-9_-]{1,32}(?:%3A|:)[A-Za-z0-9_.-]{1,96})?)'
+)
 COOKIE_PATH = re.compile(r'/(?:[A-Za-z0-9_-]+/)*')
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS oauth_flows (
@@ -123,6 +129,19 @@ class GithubAuth:
         self._clock = clock
         with closing(self._connect()) as conn, conn:
             conn.executescript(SCHEMA)
+
+    def last_sign_ins(self) -> dict[str, float | None]:
+        """Everyone who has signed in (their login, as bound to their GitHub account), with when they last signed
+        in if they still have a session that hasn't expired, else None."""
+        conn = self._connect()
+        try:
+            seen = {login: None for (login,) in conn.execute("SELECT login FROM github_logins")}
+            lower = {login.lower(): login for login in seen}
+            for login, expires in conn.execute("SELECT login, MAX(expires_at) FROM github_sessions GROUP BY lower(login)"):
+                seen[lower.get(login.lower(), login)] = expires - SESSION_SECONDS
+            return seen
+        finally:
+            conn.close()
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._database)

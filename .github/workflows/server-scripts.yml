@@ -29,8 +29,11 @@ jobs:
           python3 -m venv /tmp/writer-venv
           /tmp/writer-venv/bin/pip install --quiet -r Writer/requirements.txt
           cd Writer && /tmp/writer-venv/bin/python -m unittest discover -s tests -v
-      - name: Arena unit tests (reviewer keys, accounts, the How it behaves page)
-        run: python3 -m unittest discover -s Arena/backend/tests
+      - name: Arena unit tests (reviewer keys, accounts, the How it behaves page, the review desk)
+        run: |
+          python3 -m venv /tmp/arena-venv
+          /tmp/arena-venv/bin/pip install --quiet -r Arena/backend/requirements.txt
+          /tmp/arena-venv/bin/python -m unittest discover -s Arena/backend/tests
       - uses: actions/setup-node@v4
         with:
           node-version: 22

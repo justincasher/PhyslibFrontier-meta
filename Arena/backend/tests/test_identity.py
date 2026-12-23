@@ -8,10 +8,38 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import github_auth  # noqa: E402
 import votes  # noqa: E402
+
+
+class SignInReturn(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.auth = github_auth.GithubAuth(Path(folder.name) / "auth.sqlite3", "client_id", "s" * 20,
+                                           "https://arena.example", "/")
+        self.auth._github_user = lambda code, verifier: github_auth.GithubUser("1", "alice")
+
+    def destination(self, fragment):
+        url, cookie = self.auth.start(fragment)
+        state = parse_qs(urlsplit(url).query)["state"][0]
+        target, _ = self.auth.complete(cookie.split(";")[0], state, "code")
+        return target
+
+    def test_return_to_the_same_page(self):
+        for fragment in ("#goals", "#workflow", "#submit", "#mine/reviewer-keys", "#direction/optics",
+                         "#question/q", "#paper/2101.01234", "#behaviour/Writer", "#reviewing/Code%3ABasic.md"):
+            with self.subTest(fragment=fragment):
+                self.assertEqual(self.destination(fragment), "/" + fragment)
+
+    def test_unrecognised_destinations_return_home(self):
+        for fragment in ("https://example.org", "//example.org", "#mine/other", "#workflow?next=elsewhere",
+                         "#direction/a/b", "#reviewing/Code%3Apage%0A"):
+            with self.subTest(fragment=fragment):
+                self.assertEqual(self.destination(fragment), "/")
 
 
 class ALoginStaysWithItsAccount(unittest.TestCase):

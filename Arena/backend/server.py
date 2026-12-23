@@ -20,6 +20,8 @@ import argparse
 import json
 import mimetypes
 import re
+import time
+import tomllib
 from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,6 +34,7 @@ from reviewing import Reviewing
 from behaviour import Behaviour
 from core import ITEM_ID, Core, CoreError, slug, title_of
 from reviewer_keys import ReviewerKeys
+from review_desk import DESK_REQUEST_LIMIT, ReviewDesk
 from github_auth import AuthError, GithubAuth, GithubUser
 from papers import PAPER_ID, folder_name
 from submissions import NOTE_LIMIT, Submissions, clean_text
@@ -41,6 +44,84 @@ ROOT = Path(__file__).resolve().parent.parent
 REQUEST_LIMIT = 32_768
 MODERATED_FILE_LIMIT = 20_000      # as the reviewers allow for a file from the Arena
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
+# The tasks of the changes the Arena opens itself (Writer/tasks.toml, `made_by = "arena"`).
+ARENA_TASK = re.compile(r"^(?:add|edit|remove)-|-to-")
+
+
+def people_list(sign_ins: dict, proposals: dict, voting: dict, keys: dict, changes: list[dict], maintainers: set[str],
+                arena_account: str | None, trusted: dict | None = None) -> list[dict]:
+    """Everyone the Arena knows of, for the maintainers: who has signed in, made a proposal, voted, commented or
+    added a reviewer key here, and who owns a change on the Core server in the activity feed's 30 days (a writer:
+    Gerrit usernames are GitHub logins), with their roles and how much of each they have done. Logins match
+    whatever their case; the Arena's own Gerrit account isn't a person. A role is Maintainer or User for someone
+    who has signed in (a maintainer always counts as one), then Writer and Reviewer key for what they do."""
+    found: dict[str, dict] = {}
+
+    def person(login: str) -> dict:
+        key = login.lower()
+        if key not in found:
+            found[key] = {"login": login, "signed_in": False, "last_sign_in": None, "proposals": 0, "approved": 0,
+                          "votes": 0, "comments": 0, "reviewer_keys": 0, "changes": 0}
+        return found[key]
+
+    for login, last in sign_ins.items():
+        entry = person(login)
+        entry["signed_in"], entry["last_sign_in"] = True, last
+    for source in (proposals, voting):
+        for login, counts in source.items():
+            person(login).update(counts)
+    for login, count in keys.items():
+        person(login)["reviewer_keys"] = count
+    for login, about in (trusted or {}).items():
+        entry = person(login)
+        entry["trusted"], entry["online"] = True, bool(about.get("online"))
+        entry["has_key"] = bool(about.get("has_key", True))
+        entry["computers_online"] = about.get("computers_online", 0)
+    for change in changes:
+        owner = change.get("owner")
+        if owner and owner.lower() != (arena_account or "").lower():
+            person(owner)["changes"] += 1
+    lowered = {login.lower() for login in maintainers}
+    for entry in found.values():
+        maintainer = entry["login"].lower() in lowered
+        roles = (["Maintainer"] if maintainer else ["User"] if entry["signed_in"] else [])
+        if entry["changes"]:
+            roles.append("Writer")
+        if entry["reviewer_keys"]:
+            roles.append("Reviewer key")
+        if entry.get("trusted"):
+            roles.append("Trusted reviewer")
+        entry.setdefault("trusted", False)
+        entry.setdefault("online", False)
+        entry["roles"] = roles
+    return sorted(found.values(), key=lambda e: ("Maintainer" not in e["roles"], e["login"].lower()))
+
+
+def pinned_reviewers(reviewer_dir: Path | None) -> dict[str, list[str]]:
+    """The trusted reviewers' public keys in reviewer.toml ([desk] reviewers), a list by lower-case login: one
+    line, and key, for each computer they review from."""
+    if reviewer_dir is None or not (reviewer_dir / "reviewer.toml").is_file():
+        return {}
+    try:
+        cfg = tomllib.loads((reviewer_dir / "reviewer.toml").read_text())
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+    found: dict[str, list[str]] = {}
+    for entry in (cfg.get("desk") or {}).get("reviewers", []) or []:
+        if isinstance(entry, dict) and isinstance(entry.get("login"), str) and isinstance(entry.get("public_key"), str):
+            found.setdefault(entry["login"].lower(), []).append(entry["public_key"])
+    return found
+
+
+def stuck(changes: list[dict]) -> list[dict]:
+    """The changes the Arena opened for a maintainer's decision (adding, editing, moving or removing a goal)
+    that a reviewer sent back, from the activity feed. The reviewers won't look at one again by themselves, so
+    it waits for a maintainer. A change only being brought up to date with main isn't one: the reviewer does that."""
+    return [{"number": c["number"], "subject": c["subject"], "url": c["url"], "kind": c["kind"], "task": c["task"],
+             "status_text": c["status_text"], "updated": c["updated"], "events": c["events"]}
+            for c in changes
+            if ARENA_TASK.search(c.get("task") or "") and c["status"] == "sent_back"
+            and any(value < 0 for value in c["votes"].values())]
 
 
 def item_file(kind: str, item_id: str) -> str:
@@ -58,7 +139,8 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
                  maintainers: set[str], public_origin: str | None, dev_login: str | None,
                  mirror_url: str = "https://github.com/physlib-community/PhyslibFrontier_mirror",
                  reviewer_dir: Path | None = None, data_dir: Path = ROOT / "backend" / ".local",
-                 reviewer_keys: ReviewerKeys | None = None, behaviour_dir: Path | None = None):
+                 reviewer_keys: ReviewerKeys | None = None, behaviour_dir: Path | None = None,
+                 review_desk: ReviewDesk | None = None):
     signing_in = auth is not None or dev_login is not None
     # Third-party libraries kept in the repository (KaTeX, for the maths in questions and papers),
     # served from the Arena itself so the page loads no scripts from elsewhere.
@@ -72,6 +154,8 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
     behaviour = Behaviour(behaviour_dir or (reviewer_dir.parent / "Behaviour" if reviewer_dir else None))
     # Reviewer keys, kept as ciphertext in their own database (reviewer_keys.py).
     reviewer_keys = reviewer_keys or ReviewerKeys(data_dir / "reviewer-keys.sqlite3", reviewer_dir)
+    # Trusted reviewers, and the jobs reviewer servers hand them (review_desk.py).
+    review_desk = review_desk or ReviewDesk(data_dir / "review-desk.sqlite3", pinned=lambda: pinned_reviewers(reviewer_dir))
 
     def submission_activity(submission, viewer: str | None, maintainer: bool) -> dict:
         """A submission as the dashboard shows it. Until a maintainer approves it, only they and its author
@@ -82,6 +166,31 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
                 "created_at": submission.created_at, "decided_at": submission.decided_at,
                 "decided_by": submission.decided_by, "item_id": submission.item_id,
                 "change_url": submission.change_url}
+
+    def stuck_changes() -> list[dict]:
+        return stuck(activity.changes())
+
+    def person_needed_changes() -> list[dict]:
+        """Open changes the reviewers couldn't vote on ("a person needs to look at it"), for the Maintainer page,
+        with whether a maintainer has already asked for them to be reviewed again."""
+        asked = review_desk.asked_again()
+        return [{"number": c["number"], "subject": c["subject"], "url": c["url"], "kind": c["kind"],
+                 "author": c["author"], "patch_set": c["patch_set"], "revision": c["revision"], "updated": c["updated"],
+                 "why": c["needs_person"], "asked": asked.get(c["revision"])}
+                for c in activity.changes() if c.get("needs_person") and c["status"] not in ("merged", "abandoned")]
+
+    def people() -> list[dict]:
+        return people_list(auth.last_sign_ins() if auth else {}, submissions.counts_by_author(),
+                           votes.activity_by_person(), reviewer_keys.counts_by_owner(), activity.changes(),
+                           maintainers, core.user or ((activity.config or {}).get("arena") or {}).get("account"),
+                           review_desk.trusted())
+
+    def waiting(maintainer: bool) -> dict | None:
+        """For a maintainer: how many things wait for one (proposals to decide, and stuck changes)."""
+        if not maintainer:
+            return None
+        return {"proposals": len(submissions.pending()), "stuck": len(stuck_changes()),
+                "needs_person": sum(1 for c in person_needed_changes() if not c["asked"])}
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "PhyslibArena"
@@ -118,14 +227,18 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
                 return GithubUser("0", dev_login)
             return auth.user(self.headers.get("Cookie")) if auth else None
 
-        def read_json(self) -> dict:
+        def read_body(self, limit: int = REQUEST_LIMIT) -> bytes:
             if self.headers.get_content_type() != "application/json":
                 raise ValueError("Use a JSON request.")
             length = int(self.headers.get("Content-Length") or 0)
-            if not 0 < length <= REQUEST_LIMIT:
+            if not 0 < length <= limit:
                 raise ValueError("Invalid request size.")
+            return self.rfile.read(length)
+
+        def read_json(self, limit: int = REQUEST_LIMIT, body: bytes | None = None) -> dict:
+            raw = self.read_body(limit) if body is None else body
             try:
-                data = json.loads(self.rfile.read(length))
+                data = json.loads(raw)
             except (ValueError, RecursionError):
                 raise ValueError("Invalid request.") from None
             if not isinstance(data, dict):
@@ -172,6 +285,18 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
             maintainer = bool(user and user.login in maintainers)
             if path == "/api/reviewer-keys/setup":
                 return self.json(HTTPStatus.OK, reviewer_keys.setup())
+            if path == "/api/people":
+                if not maintainer:
+                    return self.json(HTTPStatus.FORBIDDEN, {"error": "Only maintainers can see the list of people."})
+                return self.json(HTTPStatus.OK, {"people": people()})
+            if path == "/api/reviewer-keys/all":
+                if not maintainer:
+                    return self.json(HTTPStatus.FORBIDDEN, {"error": "Only maintainers can see everyone's reviewer keys."})
+                return self.json(HTTPStatus.OK, {"keys": reviewer_keys.everyone()})
+            if path == "/api/desk/mine":
+                if not user:
+                    return self.json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in first."})
+                return self.json(HTTPStatus.OK, review_desk.mine(user.login))
             if path == "/api/reviewer-keys/mine":
                 if not user:
                     return self.json(HTTPStatus.UNAUTHORIZED, {"error": "Sign in first."})
@@ -181,6 +306,7 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
                     "sign_in": auth is not None,
                     "submissions_open": signing_in,
                     "user": {"login": user.login, "maintainer": maintainer} if user else None,
+                    "waiting": waiting(maintainer),
                     "core_url": core.public_url,
                     "mirror_url": mirror_url,
                 })
@@ -238,6 +364,7 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
                 if not maintainer:
                     return self.json(HTTPStatus.FORBIDDEN, {"error": "Only maintainers can see the holding area."})
                 return self.json(HTTPStatus.OK, {"submissions": [s.public() for s in submissions.pending()],
+                                                 "stuck": stuck_changes(), "needs_person": person_needed_changes(),
                                                  "can_approve": core.can_write})
             return self.json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
 
@@ -260,6 +387,74 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
                     return self.json(HTTPStatus.OK, {"stored": reviewer_keys.report(server, payload)})
                 except ValueError as error:
                     return self.json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            if path.startswith("/api/desk/server/"):
+                # A reviewer server and the review desk: checked by its token, like reviewer keys.
+                server = reviewer_keys.server_for(self.headers.get("X-Reviewer"), self.headers.get("Authorization"))
+                if server is None:
+                    return self.json(HTTPStatus.UNAUTHORIZED, {"error": "Not a reviewer server."})
+                try:
+                    payload = self.read_json(DESK_REQUEST_LIMIT if path == "/api/desk/server/jobs" else REQUEST_LIMIT)
+                    if path == "/api/desk/server/available":
+                        return self.json(HTTPStatus.OK, {"available": review_desk.available(
+                            payload.get("version"), payload.get("uploader"))})
+                    if path == "/api/desk/server/jobs":
+                        return self.json(HTTPStatus.OK, {"id": review_desk.post(
+                            server, payload.get("payload"), payload.get("fingerprint"), payload.get("uploader"))})
+                    if path == "/api/desk/server/job":
+                        return self.json(HTTPStatus.OK, review_desk.status(server, payload.get("id")))
+                    if path == "/api/desk/server/cancel":
+                        review_desk.cancel(server, payload.get("id"))
+                        return self.json(HTTPStatus.OK, {"cancelled": True})
+                    if path == "/api/desk/server/review-again":
+                        # The patch sets maintainers asked to have reviewed again. The server decides: it only
+                        # reviews again one it couldn't vote on itself.
+                        return self.json(HTTPStatus.OK, {"requests": review_desk.waiting_again()})
+                    if path == "/api/desk/server/review-again/taken":
+                        review_desk.taken_up(server, payload.get("id"))
+                        return self.json(HTTPStatus.OK, {"taken": True})
+                except ValueError as error:
+                    return self.json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+                return self.json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
+            if path.startswith("/api/desk/reviewer/"):
+                # A trusted reviewer's writer (`physlib-frontier review`): every request signed with the key listed
+                # for them in reviewer.toml, never a browser's cookie, so it needs no Origin check.
+                try:
+                    body = self.read_body(DESK_REQUEST_LIMIT if path == "/api/desk/reviewer/answer" else REQUEST_LIMIT)
+                except ValueError as error:
+                    return self.json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+                reviewer, computer, why = review_desk.reviewer_for(
+                    self.headers.get("X-Reviewer-Login"), self.headers.get("X-Reviewer-Time"),
+                    self.headers.get("X-Reviewer-Signature"), "POST", path, body)
+                if reviewer is None:
+                    return self.json(HTTPStatus.UNAUTHORIZED, {"reason": why, "error": {
+                        "not_trusted": "A maintainer hasn't made you a trusted reviewer on PhyslibArena.",
+                        "no_key": "No public key of yours is in Reviewer/reviewer.toml (as PhyslibArena has it) yet.",
+                        "stale": "This computer's clock is more than two minutes out.",
+                        "replayed": "That request was sent before.",
+                    }.get(why, "This request isn't signed with a key listed for you in Reviewer/reviewer.toml.")})
+                try:
+                    payload = self.read_json(body=body)
+                    if path == "/api/desk/reviewer/me":
+                        return self.json(HTTPStatus.OK, {"login": reviewer, "trusted": True, "has_key": True,
+                                                         "computer": computer})
+                    if path == "/api/desk/reviewer/online":
+                        review_desk.check_in(reviewer, payload.get("capacity"), payload.get("version"),
+                                             payload.get("own_only", False), payload.get("paused", False), computer)
+                        return self.json(HTTPStatus.OK, {"online": True})
+                    if path == "/api/desk/reviewer/offline":
+                        review_desk.check_out(reviewer, computer)
+                        return self.json(HTTPStatus.OK, {"online": False})
+                    if path == "/api/desk/reviewer/take":
+                        return self.json(HTTPStatus.OK, {"job": review_desk.take(reviewer, payload.get("version"), computer)})
+                    if path == "/api/desk/reviewer/answer":
+                        review_desk.answer(reviewer, payload.get("id"), payload.get("fingerprint"), payload.get("result"),
+                                           payload.get("signature"), computer)
+                        return self.json(HTTPStatus.OK, {"stored": True})
+                except ValueError as error:
+                    return self.json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+                except KeyError:
+                    return self.json(HTTPStatus.CONFLICT, {"error": "That job isn't reserved for you any more."})
+                return self.json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
             if not signing_in:
                 return self.json(HTTPStatus.FORBIDDEN, {"error": "Submissions are closed on this Arena."})
             if public_origin and self.headers.get("Origin") != public_origin:
@@ -306,11 +501,26 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
                     if payload.get("confirm") != user.login:
                         raise ValueError(f"Type your GitHub login, {user.login}, to confirm.")
                     removed = {**reviewer_keys.forget(user.login), **votes.forget(user.login),
-                               **submissions.forget(user.login)}
+                               **submissions.forget(user.login), **review_desk.forget(user.login)}
                     cookie = auth.logout_everywhere(user.login) if auth else None
                     return self.json(HTTPStatus.OK, {"deleted": removed}, *([("Set-Cookie", cookie)] if cookie else []))
                 if path == "/api/reviewer-keys":
                     return self.json(HTTPStatus.OK, {"key": reviewer_keys.add(user.login, payload)})
+                if path == "/api/review-again":
+                    if user.login not in maintainers:
+                        return self.json(HTTPStatus.FORBIDDEN, {"error": "Only maintainers can ask for a review again."})
+                    number = payload.get("number")
+                    found = next((c for c in person_needed_changes() if c["number"] == number), None)
+                    if isinstance(number, bool) or found is None:
+                        raise ValueError("That change isn't one the reviewers couldn't vote on.")
+                    review_desk.ask_again(found["number"], found["revision"], user.login)
+                    return self.json(HTTPStatus.OK, {"asked": True})
+                if path == "/api/trusted":
+                    if user.login not in maintainers:
+                        return self.json(HTTPStatus.FORBIDDEN, {"error": "Only maintainers decide who is a trusted reviewer."})
+                    review_desk.set_trusted(payload.get("login"), user.login, payload.get("trusted"))
+                    return self.json(HTTPStatus.OK, {"trusted": review_desk.is_trusted(payload.get("login"))})
+
                 if path == "/api/reviewer-keys/update":
                     reviewer_keys.update(user.login, payload)
                     return self.json(HTTPStatus.OK, {"keys": reviewer_keys.mine(user.login)})
@@ -324,6 +534,10 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
                     if user.login not in maintainers:
                         return self.json(HTTPStatus.FORBIDDEN, {"error": "Only maintainers can change or remove entries."})
                     return self.json(HTTPStatus.OK, {"change_url": self.moderate(user.login, payload)})
+                if path == "/api/stuck":
+                    if user.login not in maintainers:
+                        return self.json(HTTPStatus.FORBIDDEN, {"error": "Only maintainers can do this."})
+                    return self.json(HTTPStatus.OK, {"done": self.act_on_stuck(user.login, payload)})
                 if path == "/api/submissions/decide":
                     if user.login not in maintainers:
                         return self.json(HTTPStatus.FORBIDDEN, {"error": "Only maintainers can decide."})
@@ -335,6 +549,25 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
             except (CoreError, arxiv.ArxivError) as error:
                 return self.json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
             return self.json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
+
+        def act_on_stuck(self, maintainer: str, payload: dict) -> str:
+            """A maintainer acts on one of the Arena's own changes that a reviewer sent back (stuck_changes):
+            "review" gives it a new patch set, which the reviewers review afresh; "withdraw" abandons it. Only
+            such a change: the Arena's account is never used on anything else this way."""
+            number = payload.get("number")
+            if isinstance(number, bool) or not isinstance(number, int) \
+                    or number not in {c["number"] for c in stuck_changes()}:
+                raise ValueError("That change isn't one of the Arena's changes waiting for a maintainer.")
+            if payload.get("action") == "review":
+                how = core.review_again(number, f"Review-again: requested by @{maintainer} on PhyslibArena, "
+                                                f"{time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}")
+                activity.refresh()
+                return ("Sent for review again" + (", brought up to date with main." if how == "rebased" else "."))
+            if payload.get("action") == "withdraw":
+                core.withdraw(number, f"Withdrawn on PhyslibArena by @{maintainer}, after the reviewers sent it back.")
+                activity.refresh()
+                return "Withdrawn."
+            raise ValueError("Review again or withdraw.")
 
         def votable(self) -> set[str]:
             """Everything that can be upvoted: what PhyslibFrontier holds now."""

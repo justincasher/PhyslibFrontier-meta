@@ -64,6 +64,23 @@ Feature: What the writer does
       When the writer chooses a task
       Then it never chooses a question, a direction or a paper
 
+  Rule: One writer at a time on the version bump
+
+    Scenario: The version bump is claimed before the agent starts
+      Given no one is doing the version bump
+      When I start the version bump
+      Then the writer claims the version bump, as "Working on the version bump"
+
+    Scenario: A version bump someone else is doing is left to them
+      Given another writer's change 90 for the version bump is open
+      When I start the version bump
+      Then the writer stops before the agent starts, saying change 90 is doing it
+
+    Scenario: The version bump doesn't count toward the claims a writer may hold
+      Given I already hold 2 claims
+      When I start the version bump
+      Then the writer claims the version bump, as "Working on the version bump"
+
   Rule: One writer per question, direction or paper
 
     Scenario: Someone else's change for a question is never revised by me
@@ -250,6 +267,22 @@ Feature: What the writer does
       And the security check will block it
       When the writer starts its next round
       Then the loop stops, saying the change needs a person
+
+    Scenario: A claim left by a run that stopped before uploading is given back, and the writer starts afresh
+      Given I run the writer with --loop on the question "q1"
+      And my claim on "q1" was left by a run that stopped before uploading anything
+      When the writer starts its next round
+      Then it gives back that claim
+      And it makes a new change for "q1"
+
+    Scenario: A revision left part-way by a stopped run is carried on
+      Given I run the writer with --loop on the question "q1"
+      And my change for "q1" was being revised by a run that stopped part-way
+      And the reviewers will send it back, then pass it, and it will merge
+      When the writer starts its next round
+      Then it takes that change out of work in progress
+      And it revises that change
+      And it makes no new change
 
     Scenario: A solved question is still worked on, to improve its answer
       Given I run the writer with --loop on the question "q1"

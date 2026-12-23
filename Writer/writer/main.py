@@ -8,6 +8,14 @@
                                            improves the answer (likewise --direction ID or --paper ID)
     ./Writer/write work --task revise      improve a change the reviewers didn't accept, using their feedback
     ./Writer/write work --change N         revise change N
+    ./Writer/write review                  for a trusted reviewer: do the reviewer servers' security checks
+                                           and code reviews on your computer (reading changes as text; the
+                                           build and CI stay on the servers) until Ctrl-C; --self-review-only
+                                           for only your own changes, --max-per-hour N, --max-per-day N
+    ./Writer/write review --public-key     your reviewer's public key, and a link to ask for it to be listed
+    ./Writer/write write-review [work options]  for a trusted reviewer: make one change (as work, in a
+                                           separate process) and review it yourself, until it merges or is
+                                           abandoned; with --loop, one after another
     ./Writer/write doctor                  check that everything the writer needs is in place
     ./Writer/write list                    list the tasks
     ./Writer/write questions               list the questions, open ones first (from the Core server)
@@ -71,6 +79,8 @@ import argparse
 import base64
 import copy
 import fcntl
+import hashlib
+import http.client
 import importlib.util
 import threading
 import time
@@ -78,6 +88,8 @@ import json
 import os
 import random
 import re
+import signal
+import ssl
 import sys
 import tempfile
 import tomllib
@@ -86,17 +98,31 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-import agents
-import handbook
-import local_review
-from agent import Context, make_tools, system_prompt
-from agents.base import AgentError, UsageLimit
+
+def _stopped_quietly(kind, value, trace) -> None:
+    """Ctrl-C (or write-review stopping its writer) at any moment, even while the packages below load: say
+    so in a line, not a traceback."""
+    if issubclass(kind, KeyboardInterrupt):
+        print("\nStopped.", file=sys.stderr, flush=True)
+        return
+    sys.__excepthook__(kind, value, trace)
+
+
+sys.excepthook = _stopped_quietly
+
+import agents  # noqa: E402 - after the hook, which covers their loading too
+import handbook  # noqa: E402
+import local_review  # noqa: E402
+import selfupdate  # noqa: E402
+from agent import Context, make_tools, system_prompt  # noqa: E402
+from agents.base import AgentError, Steps, UsageLimit  # noqa: E402
 from sandbox import DependencyError, Sandbox, check_docker
 from workspace import Workspace, allowed
 
 WRITER = Path(__file__).resolve().parent.parent
 META = WRITER.parent
 DATA = WRITER / ".data"
+CI_SCRIPTS = META / "Reviewer" / "CI-scripts"   # the reviewers' CI scripts, which the sandbox runs
 SECRETS = WRITER / "secrets"
 
 
@@ -189,6 +215,15 @@ OTHERS_IDLE_DAYS = 3     # someone else's change is revised only after this long
 reviewer_cfg_cache: dict = {}
 
 
+# A server that couldn't be reached, or dropped the connection part-way: a network blip, usually.
+NETWORK_ERRORS = (urllib.error.URLError, ConnectionError, TimeoutError, ssl.SSLError, http.client.HTTPException)
+
+
+class Unreachable(SystemExit):
+    """A server (the Core, arXiv) couldn't be reached. Without --loop the writer stops with the message;
+    `work --loop` waits a few minutes and tries again, so one dropped connection doesn't end it."""
+
+
 def gerrit_request(cfg: dict, env: dict, path: str, body: object = None):
     """GET (or with a body, POST) the Core's REST API as you."""
     password = (SECRETS / "gerrit-http-password").read_text().strip()
@@ -219,16 +254,19 @@ def open_changes(cfg: dict, env: dict) -> list[dict]:
     try:
         return gerrit_get(cfg, env, f"changes/?n=200&{CHANGE_OPTIONS}&q={query}") or []
     except (OSError, ValueError) as error:
-        raise SystemExit(f"Couldn't read the open changes from {core['url']} ({error}).") from None
+        raise Unreachable(f"Couldn't read the open changes from {core['url']} ({error}).") from None
 
 
 def my_account(cfg: dict, env: dict) -> int:
-    return gerrit_get(cfg, env, "accounts/self")["_account_id"]
+    try:
+        return gerrit_get(cfg, env, "accounts/self")["_account_id"]
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        raise Unreachable(f"Couldn't read your account from {cfg['core']['url']} ({error}).") from None
 
 
 class Claim:
-    """A claim on a question, direction or paper: the work-in-progress change that holds it while the
-    writer works on it. `item` is ("question", id), ("direction", id) or ("paper", id)."""
+    """A claim on a question, direction, paper or the version bump: the work-in-progress change that holds it
+    while the writer works on it. `item` is ("question", id), ("direction", id), ("paper", id) or changelog.BUMP."""
 
     def __init__(self, cfg: dict, env: dict, reviewer_cfg: dict, change: dict, item: tuple[str, str], new: bool):
         self.cfg, self.env, self.change, self.item, self.new = cfg, env, change, item, new
@@ -281,23 +319,48 @@ class Claim:
                 "It lapses by itself within the hour.")
 
 
+def counts_toward_limit(change: dict, me: int) -> bool:
+    """One of your claims on a question, direction or paper, which count toward `per_writer`. A claim on the
+    version bump doesn't: only one writer can hold it at all."""
+    item = changelog.item_of(change)
+    return bool(changelog.is_claim(change) and item and item[0] not in changelog.SINGLE_ITEMS
+                and (change.get("owner") or {}).get("_account_id") == me)
+
+
+def claim_task(cfg: dict, env: dict, reviewer_cfg: dict, task_id: str, title: str, taken: dict) -> Claim:
+    """Claim a task that is one item in itself (the version bump), before the agent starts on it: stop if another
+    writer's change holds it (`taken`: each item with an open change, and that change). It doesn't count toward
+    the claims a writer may hold: only one writer can hold it at all."""
+    item = (task_id, changelog.SINGLE_ITEMS[task_id])
+    what = changelog.describe(item)
+    if item in taken:
+        raise SystemExit(f"{what[0].upper()}{what[1:]} is being done by {changelog.holder(taken[item])} in change "
+                         f"{taken[item]['_number']}: one writer does it at a time.")
+    claim = claim_item(cfg, env, reviewer_cfg, *item, title)
+    if claim is None:
+        raise SystemExit(f"{what[0].upper()}{what[1:]} was just claimed by another writer.")
+    return claim
+
+
 def claim_item(cfg: dict, env: dict, reviewer_cfg: dict, kind: str, item_id: str, title: str) -> Claim | None:
     """Claim a question, direction or paper (`kind` "question", "direction" or "paper"): open a
     work-in-progress change for it. None if another writer claimed it first."""
     core = cfg["core"]
     item = (kind, item_id)
     word = changelog.word(kind)
+    single = kind in changelog.SINGLE_ITEMS        # the version bump: one of it, nothing to name
+    working_on = changelog.describe(item) if single else f"{word} {item_id}"
     # The commit message names the item as the real change will (Task: question / Question: id, and so on).
-    message = (f"Working on {word} {item_id}: {title}"[:200] + f"\n\nA claim on the {word}: the writer's change "
-               f"will replace this empty patch set.\n\nTask: {kind}\n{kind.capitalize()}: {item_id}")
+    message = (f"Working on {working_on}: {title}"[:200] + f"\n\nA claim on the {word}: the writer's change "
+               f"will replace this empty patch set.\n\nTask: {kind}" + ("" if single else f"\n{kind.capitalize()}: {item_id}"))
     try:
         change = gerrit_request(cfg, env, "changes/", {"project": core["project"], "branch": core["branch"],
                                                        "subject": message, "work_in_progress": True})
     except (OSError, ValueError) as error:
-        raise SystemExit(f"Couldn't claim {changelog.describe(item)} on {core['url']} ({error}).") from None
+        raise Unreachable(f"Couldn't claim {changelog.describe(item)} on {core['url']} ({error}).") from None
     claim = Claim(cfg, env, reviewer_cfg, change, item, new=True)
     hours = float(claim.rules["hours"])
-    claim.note(changelog.CLAIM, f"Working on {word} {item_id}. No other writer works on it while this change is "
+    claim.note(changelog.CLAIM, f"Working on {working_on}. No other writer works on it while this change is "
                                 f"open. The claim lasts until {changelog.when(time.time() + hours * 3600)}, and the "
                                 f"writer may ask for more time {claim.rules['more_time']:g} times.")
     # Someone may have claimed it at the same moment: the change opened first holds it.
@@ -528,8 +591,7 @@ def return_to_lapsed(cfg: dict, env: dict) -> dict | None:
     if not lapsed:
         return None
     now_open = open_changes(cfg, env)
-    mine = [c for c in now_open if changelog.is_claim(c) and changelog.item_of(c)
-            and (c.get("owner") or {}).get("_account_id") == me]
+    mine = [c for c in now_open if counts_toward_limit(c, me)]
     if len(mine) >= int(changelog.settings(reviewer_cfg)["per_writer"]):
         return None
     path = lambda c: f"changes/{c['id']}"  # noqa: E731
@@ -557,7 +619,7 @@ def return_to_lapsed(cfg: dict, env: dict) -> dict | None:
                 gerrit_request(cfg, env, f"{path(change)}/abandon",
                                {"message": f"Abandoned again by its writer: {changelog.holder(rivals[0])} claimed "
                                            f"{what} in change {rivals[0]['_number']} meanwhile.", "notify": "NONE"})
-            except (OSError, ValueError):
+            except (OSError, ValueError, http.client.HTTPException):
                 pass
             continue
         log(f"Came back to change {change['_number']} on {what}: its claim had lapsed, and no one else has "
@@ -628,7 +690,7 @@ def paper_pdf(paper_id: str, version: str | None) -> bytes:
         with urllib.request.urlopen(request, timeout=120) as response:
             data = response.read(PDF_LIMIT + 1)
     except (urllib.error.URLError, OSError) as error:
-        raise SystemExit(f"Couldn't download {url}: {error}") from None
+        raise Unreachable(f"Couldn't download {url}: {error}") from None
     if len(data) > PDF_LIMIT or not data.startswith(b"%PDF"):
         raise SystemExit(f"{url} didn't give a PDF the agent can read.")
     return data
@@ -788,6 +850,21 @@ def pick_task(workspace: Workspace, rev: str, directions: dict, tasks: dict, tak
     return random.choices(names, weights=[weights[name] for name in names])[0]
 
 
+def ci_fingerprint(ci_input: Path, scripts: Path, *settings: object) -> str:
+    """Everything a CI run depends on: the files it is given (the change's code, the changed files, the task, the
+    base's build files), the CI scripts, and `settings` (the dependencies and the build command). Two runs with
+    the same fingerprint check exactly the same thing."""
+    digest = hashlib.sha256(repr(settings).encode())
+    for root in (ci_input, scripts):
+        for path in sorted(root.rglob("*")):
+            if "__pycache__" in path.parts or path.is_dir() and not path.is_symlink():
+                continue
+            digest.update(str(path.relative_to(root)).encode() + b"\0")
+            digest.update(os.readlink(path).encode() if path.is_symlink() else path.read_bytes())
+            digest.update(b"\0")
+    return digest.hexdigest()
+
+
 def ci_report(results) -> tuple[bool, str]:
     lines, passed = [], True
     for name, result in results:
@@ -820,6 +897,15 @@ def main() -> int:
     parser.add_argument("--note", default="")
     parser.add_argument("--no-upload", action="store_true")
     parser.add_argument("--yes", action="store_true")
+    parser.add_argument("--public-key", action="store_true",
+                        help="with review: show your reviewer's public key, for Reviewer/reviewer.toml")
+    parser.add_argument("--capacity", type=int, default=1,
+                        help="with review and write-review: changes to review at once (1 to 4)")
+    parser.add_argument("--self-review-only", action="store_true",
+                        help="with review: review only changes you uploaded yourself")
+    parser.add_argument("--max-per-hour", type=int, help="with review: at most this many reviews an hour")
+    parser.add_argument("--max-per-day", type=int, help="with review: at most this many reviews a day")
+    parser.add_argument("--for-write-review", action="store_true", help=argparse.SUPPRESS)   # write-review's half
     args = parser.parse_args()
     if args.goal:
         raise SystemExit("--goal is now --question.")
@@ -867,11 +953,53 @@ def main() -> int:
         return 0
     if args.task == "doctor":
         return doctor(cfg, args.agent)
+    if args.task in ("review", "write-review"):
+        import review   # here: it loads the reviewer's desk.py, which only these commands need
+        login = read_settings().get("GERRIT_USER")   # your Gerrit username is your GitHub login
+        if args.public_key:
+            return review.show_public_key(login)
+        if not 1 <= args.capacity <= 4:
+            raise SystemExit("--capacity is from 1 to 4.")
+        if any(n is not None and n < 1 for n in (args.max_per_hour, args.max_per_day)):
+            raise SystemExit("--max-per-hour and --max-per-day are at least 1.")
+        backend = choose_agent(args.agent, cfg)
+        limits = review.Limits(args.max_per_hour, args.max_per_day, path=DATA / "reviews-done.json")
+        if args.for_write_review:
+            # write-review's reviewer half, in a process of its own: write-review holds the lock, and asks it to
+            # finish (SIGUSR1) once its writer is done.
+            if args.task != "review" or not selfupdate.supervised():
+                raise SystemExit("--for-write-review is for write-review's own use.")
+            done = threading.Event()
+            signal.signal(signal.SIGUSR1, lambda *_: done.set())
+            return review.run(cfg, reviewer_cfg, backend, args.capacity, log, until=done.is_set, own_only=True,
+                              limits=limits, login=login)
+        held = review.one_at_a_time(args.task)   # for as long as it runs; one of these at a time on a computer
+        if args.task == "review":
+            return review.run(cfg, reviewer_cfg, backend, args.capacity, log, own_only=args.self_review_only,
+                              limits=limits, login=login)
+        passed = strip_option(sys.argv[2:], "--capacity")   # the rest go to `work`
+        for option in ("--max-per-hour", "--max-per-day"):
+            passed = strip_option(passed, option)
+        passed = [a for a in passed if a != "--self-review-only"]   # write-review reviews only its own anyway
+        return review.write_and_review(passed, cfg, reviewer_cfg, backend, args.capacity, log, login=login)
     if args.task == "work":
         return work(args, cfg, reviewer_cfg, tasks, project_url)
     if args.loop or args.work_task or args.change:
         raise SystemExit("--loop, --task and --change go with work, for example: ./Writer/write work --loop")
     return run_round(args, args.task, args.yes, cfg, reviewer_cfg, tasks, project_url)
+
+
+def strip_option(argv: list[str], name: str) -> list[str]:
+    """The arguments without an option and its value (`--name N` or `--name=N`)."""
+    kept, skip = [], False
+    for arg in argv:
+        if skip:
+            skip = False
+        elif arg == name:
+            skip = True
+        elif not arg.startswith(name + "="):
+            kept.append(arg)
+    return kept
 
 
 def run_round(args, task_id: str, yes: bool, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: str) -> int:
@@ -971,16 +1099,19 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
     taken, mine = {}, []
     if revision and claims_on and changelog.is_claim(revision) and changelog.item_of(revision):
         held["claim"] = Claim(cfg, env, reviewer_cfg, revision, changelog.item_of(revision), new=False)
-    elif claims_on and not revision and (task_id == "auto" or works_on in changelog.ITEM_LINES):
+    elif claims_on and not revision and (task_id == "auto" or works_on in changelog.ITEM_LINES
+                                         or task_id in changelog.SINGLE_ITEMS):
         now_open, me = open_changes(cfg, env), my_account(cfg, env)
         # Each item with an open change, and the change opened first for it (which holds it).
         taken = {}
         for change in sorted(now_open, key=lambda c: (c.get("created", ""), c.get("_number", 0)), reverse=True):
             if changelog.item_of(change):
                 taken[changelog.item_of(change)] = change
-        mine = [c for c in now_open if changelog.is_claim(c) and changelog.item_of(c)
-                and (c.get("owner") or {}).get("_account_id") == me]
+        mine = [c for c in now_open if counts_toward_limit(c, me)]
     full = len(mine) >= int(changelog.settings(reviewer_cfg)["per_writer"])
+    # The version bump: claimed like a goal, so two writers never bump the versions at once.
+    if task_id in changelog.SINGLE_ITEMS and claims_on and not revision:
+        held["claim"] = claim_task(cfg, env, reviewer_cfg, task_id, task.get("name", task_id), taken)
     if task_id == "auto":
         task_id = pick_task(workspace, main_rev, directions, tasks, set(taken), full)
         task, works_on = resolve_task(tasks, task_id, args)
@@ -1063,10 +1194,27 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
     except DependencyError as error:
         raise SystemExit(f"The project's dependency files aren't allowed: {error}") from None
 
+    passed_ci = {"fingerprint": None}   # the last run that passed, which a run on the very same files would repeat
+
     def check() -> str:
         workspace.prepare_ci_input(base, DATA / "ci-input", task_id)
-        passed, report = ci_report(sandbox.run_ci(reviewer_cfg["ci"]["build_command"], DATA / "ci-input"))
         marked = workspace.marked(conflicts) if conflicts else []
+        fingerprint = ci_fingerprint(DATA / "ci-input", CI_SCRIPTS, sandbox.deps_volume,
+                                     reviewer_cfg["ci"]["build_command"])
+        if fingerprint == passed_ci["fingerprint"] and not marked:
+            # The agent's last `check` passed on exactly these files: a run now could only say the same, and the
+            # build and the question evidence check can take minutes.
+            log("    CI: every check already passed on exactly these files; not running them again.")
+            return passed_ci["report"]
+        started = time.monotonic()
+
+        def progress(name: str, number: int, total: int) -> None:
+            # Some take minutes (the build, the question evidence's kernel check) and print nothing till they end.
+            minutes, seconds = divmod(int(time.monotonic() - started), 60)
+            log(f"    CI {number}/{total} ({minutes}:{seconds:02d}): {name}")
+        passed, report = ci_report(sandbox.run_ci(reviewer_cfg["ci"]["build_command"], DATA / "ci-input", progress))
+        if passed and not marked:
+            passed_ci.update(fingerprint=fingerprint, report="All checks passed.\n\n" + report)
         if marked:
             report = (f"These files still hold conflict markers (<<<<<<< and >>>>>>>): {', '.join(marked)}. "
                       f"Resolve them.\n\n{report}")
@@ -1084,11 +1232,16 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
     if question or direction:
         path = f"Questions/{question[0]}/Scratchpad.md" if question else f"Directions/{direction[0]}/Scratchpad.md"
         scratchpad = (path, workspace.committed_file(main_rev, path))
-    task_handbooks = handbook.for_task(reviewer_cfg["code_review"], DATA, works_on, log)
+    # The reviewers' handbooks, and for a new change on a goal the writers' own page on its size (Self-Review/),
+    # which only this self-review scores. Not when revising: then the change does what its review asks.
+    task_handbooks = {**handbook.for_task(reviewer_cfg["code_review"], DATA, works_on, log),
+                      **({} if revision else handbook.self_review(works_on))}
     # A task without its own goal, such as clean-up, may also clean up one question's evidence. The
     # reviewers then review it with that question and the Evidence handbook, so the agent gets both.
     question_handbooks = handbook.for_task(reviewer_cfg["code_review"], DATA, "question", log) \
-        if not works_on and any(rule.startswith("./Questions/") for rule in task.get("permissions", [])) else None
+        if not works_on and any(rule.startswith("./Questions/")
+                                and not rule.endswith(("/Evidence/Challenge.lean", "/Evidence/Solution.lean"))
+                                for rule in task.get("permissions", [])) else None
     handbooks = question_handbooks or task_handbooks
     system = system_prompt(task_id, task, task_prompt, question, direction, directions, handbooks, paper, feedback,
                            scratchpad)
@@ -1131,7 +1284,8 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
             return None
         changed, deleted = workspace.changes(base)
         questions = sorted({path.split("/")[1] for path in changed + deleted
-                            if path.startswith("Questions/") and path.count("/") >= 2 and may_change(path)})
+                            if path.startswith("Questions/") and path.count("/") >= 2 and may_change(path)
+                            and not path.endswith(("/Evidence/Challenge.lean", "/Evidence/Solution.lean"))})
         return questions[0] if len(questions) == 1 else None
 
     def local_check(change: str, indent: str = "") -> dict:
@@ -1271,7 +1425,7 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
             return upload(files, revision["revisions"][revision["current_revision"]]["commit"]["message"])
         feedback += (f"\n\nOn the latest `{core['branch']}`, the change no longer passes the CI checks. Fix that; "
                      f"what they found:\n\n{report}")
-    attempt, best, stalled = 0, None, 0
+    attempt, best, stalled, all_steps = 0, None, 0, 0
     current_prompt, current_feedback = task_prompt, feedback
     stall_limit = cfg.get("review", {}).get("stall_limit", 3)
     while True:
@@ -1280,9 +1434,17 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
                                current_feedback, scratchpad)
         ctx.submission = None
         reviews["rounds"] = 0
-        log(f"Starting the agent on task `{task_id}`.\n" if attempt == 1 else
-            f"\nAttempt {attempt}: the agent carries on with the same change, fixing what the checks found.\n")
-        submission = agents.backend(agent).run(cfg, system, args.note, ctx, make_tools(ctx), document)
+        log(f"\n── Attempt 1: the agent starts on task `{task_id}`. Each step it takes is numbered, with the time "
+            "since the attempt began. ──\n" if attempt == 1 else
+            f"\n── Attempt {attempt}: the agent carries on with the same change, fixing what the checks found. ──\n")
+        ctx.steps = Steps(log)
+        try:
+            submission = agents.backend(agent).run(cfg, system, args.note, ctx, make_tools(ctx), document)
+        finally:
+            all_steps += ctx.steps.count
+        log(f"\nAttempt {attempt} done: {ctx.steps.summary()}"
+            + (f"; {all_steps} steps in all attempts." if attempt > 1 else ".")
+            + (" The agent submitted its change." if submission and not submission.get("abandon") else ""))
         if submission is None:
             log("\nThe agent stopped without submitting a change. Nothing was uploaded.")
             if revision and not args.no_upload and \
@@ -1356,10 +1518,27 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
 # ------------------------------------------------------------ work and doctor
 
 def relaunch() -> None:
-    """Start the next round through the physlib-frontier command, which updates this code first."""
-    launcher = os.environ.get("PHYSLIB_FRONTIER_LAUNCHER")
-    if launcher and os.path.isfile(launcher) and os.access(launcher, os.X_OK):
-        os.execv(launcher, [launcher, *sys.argv[1:]])
+    """Between rounds of `work --loop`: if a newer version is out, start again on it (selfupdate.Restart)."""
+    selfupdate.check(META, log, now=True)
+
+
+# Set by `work --loop` on one question, direction or paper, which carries on where it was after starting again:
+# then waiting for a review or a merge is a safe point to update at, as well as between rounds.
+RESUMABLE = {"on": False}
+
+
+def safe_point() -> None:
+    """Somewhere nothing is under way (waiting for the reviewers, say): update here if a newer version is out."""
+    if RESUMABLE["on"]:
+        selfupdate.check(META, log)
+
+
+def rest(seconds: float) -> None:
+    """Wait, updating meanwhile if a newer version comes out (a wait between rounds is always a safe point)."""
+    until = time.monotonic() + seconds
+    while (left := until - time.monotonic()) > 0:
+        time.sleep(min(60.0, left))
+        selfupdate.check(META, log)
 
 
 UPLOADED: dict = {}   # the change the last round uploaded, which `work` without --loop looks after
@@ -1376,9 +1555,10 @@ def wait_for_verdict(cfg: dict, env: dict, number: int) -> dict:
             if change.get("status") != "NEW" or \
                     any(v["patch_set"] == patch_set for v in changelog.verdicts(change)):
                 return change
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
             pass
         time.sleep(60)
+        safe_point()
 
 
 def look_after(args, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: str, number: int) -> int:
@@ -1395,9 +1575,10 @@ def wait_until_closed(cfg: dict, number: int) -> dict:
             change = gerrit_get(cfg, read_settings(), path)
             if change.get("status") != "NEW":
                 return change
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
             pass
         time.sleep(60)
+        safe_point()
 
 
 def see_through(args, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: str, number: int) -> str:
@@ -1423,10 +1604,11 @@ def see_through(args, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: s
             # Until it merges, or the reviewer says it can't, because main moved on (then it is brought up to date).
             while change.get("status") == "NEW" and changelog.needs_work(change) is None:
                 time.sleep(60)
+                safe_point()
                 try:
                     change = gerrit_get(cfg, read_settings(), f"changes/{urllib.parse.quote(core['project'], safe='')}"
                                                               f"~{number}?{CHANGE_OPTIONS}")
-                except (OSError, ValueError):
+                except (OSError, ValueError, http.client.HTTPException):
                     pass
             if change["status"] != "NEW":
                 log(f"Change {number} is {'merged' if change['status'] == 'MERGED' else change['status'].lower()}.")
@@ -1471,6 +1653,27 @@ def focus(args) -> tuple[str, str] | None:
                 None)
 
 
+def leftover(change: dict, reviewer_cfg: dict) -> str | None:
+    """Whether your open change is left over from a run that stopped part-way: "claim" for a claim whose
+    change was never opened for review (nothing was uploaded), "revision" for a revision that stopped before
+    uploading (still marked work in progress), or None."""
+    state = changelog.claim_state(change, reviewer_cfg, time.time())
+    if not state or state["state"] != "working":
+        return None
+    return "revision" if changelog.verdicts(change) else "claim"
+
+
+def release_leftover(cfg: dict, env: dict, change: dict, why: str) -> None:
+    """Give back a claim a stopped run left behind (as Claim.release does), so the item is free again."""
+    what = changelog.describe(changelog.item_of(change))
+    try:
+        gerrit_request(cfg, env, f"changes/{change['id']}/abandon",
+                       {"message": f"Released by the writer: {why} {what[0].upper()}{what[1:]} is free again.",
+                        "notify": "NONE"})
+    except (OSError, ValueError) as error:
+        log(f"Couldn't give back change {change['_number']} ({error}); it lapses by itself within the hour.")
+
+
 def focused_round(args, item: tuple[str, str], cfg: dict, reviewer_cfg: dict, tasks: dict,
                   project_url: str) -> int:
     """One pass of `work --loop` on one question, direction or paper (`item`): see the writer's open change
@@ -1480,11 +1683,30 @@ def focused_round(args, item: tuple[str, str], cfg: dict, reviewer_cfg: dict, ta
     is solved, each change improves its answer."""
     env = load_env(choose_agent(args.agent, cfg))
     me = my_account(cfg, env)
-    mine = sorted(c["_number"] for c in open_changes(cfg, env)
-                  if changelog.item_of(c) == tuple(item) and (c.get("owner") or {}).get("_account_id") == me)
+    mine = sorted((c for c in open_changes(cfg, env)
+                   if changelog.item_of(c) == tuple(item) and (c.get("owner") or {}).get("_account_id") == me),
+                  key=lambda c: c["_number"])
     what = changelog.describe(tuple(item))
+    left = leftover(mine[0], reviewer_cfg) if mine else None
+    if left == "claim":
+        # A run stopped after claiming but before uploading anything: no review will ever come for it.
+        log(f"Change {mine[0]['_number']} is a claim on {what} left by a run that stopped before uploading "
+            "anything; giving it back and starting afresh.")
+        release_leftover(cfg, env, mine[0], "the writer stopped before opening a change for review.")
+        mine = []
+    elif left == "revision":
+        # A run stopped part-way through revising it: back out of work in progress, so it is sent back again.
+        log(f"Change {mine[0]['_number']} on {what} was being revised by a run that stopped part-way; carrying "
+            "on revising it.")
+        try:
+            gerrit_request(cfg, env, f"changes/{mine[0]['id']}/ready",
+                           {"message": "The writer stopped part-way through revising it; carrying on.",
+                            "notify": "NONE"})
+        except (OSError, ValueError) as error:
+            log(f"Couldn't take change {mine[0]['_number']} out of work in progress ({error}); trying again later.")
+            return 1
     if mine:
-        number = mine[0]
+        number = mine[0]["_number"]
         log(f"Carrying on with change {number} on {what}.")
     else:
         UPLOADED["number"] = None
@@ -1509,6 +1731,7 @@ def work(args, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: str) -> 
     if task_id != "auto":
         resolve_task(tasks, task_id, args)
     item = focus(args)
+    RESUMABLE["on"] = bool(item)
     try:
         while True:
             try:
@@ -1516,6 +1739,13 @@ def work(args, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: str) -> 
                         run_round(args, task_id, True, cfg, reviewer_cfg, tasks, project_url))
             except StopLoop as stop:
                 return stop.code
+            except (Unreachable, *NETWORK_ERRORS) as error:
+                if not args.loop:
+                    raise
+                # A dropped connection or a server away for a moment: not a reason to end the loop.
+                code, wait = None, 300.0
+                message = error.code if isinstance(error, Unreachable) else f"Couldn't reach a server ({error})."
+                log(f"\n{message} Trying again in 5 minutes.")
             except UsageLimit as limit:
                 if not args.loop:
                     log(f"\nYour Claude usage limit is reached ({limit}). Try again later.")
@@ -1536,8 +1766,10 @@ def work(args, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: str) -> 
             if code is not None:
                 wait = 60.0 if code == 0 else 300.0
             log(f"\nNext round in {max(1, round(wait / 60))} minute(s). Press Ctrl-C to stop.")
-            time.sleep(wait)
-            relaunch()   # returns only when not started through physlib-frontier
+            rest(wait)
+            relaunch()   # returns unless a newer version is out
+    except selfupdate.Restart:
+        return selfupdate.restart(sys.argv[1:])
     except KeyboardInterrupt:
         log("\nStopped.")
         return 0

@@ -15,6 +15,20 @@ _handbooks = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_handbooks)
 
 
+# The writers' own pages, which only their self-review scores (not the reviewers): Self-Review/*.md, for a
+# change on a goal (a question, a direction or a paper), not for general tasks such as clean-up.
+SELF_REVIEW = Path(__file__).resolve().parent.parent / "Self-Review"
+SELF_REVIEW_NAME = "Writer"
+
+
+def self_review(works_on: str | None) -> dict[str, dict[str, str]]:
+    """{"Writer": {page: text}} for a change on a goal, or {} for any other change."""
+    if not works_on:
+        return {}
+    pages = {path.name: path.read_text() for path in sorted(SELF_REVIEW.glob("*.md")) if path.name != "README.md"}
+    return {SELF_REVIEW_NAME: pages} if pages else {}
+
+
 def for_task(code_review_cfg: dict, data: Path, works_on: str | None, log=print) -> dict[str, dict[str, str]]:
     """{handbook: {page: text}} for a change whose task has this `works_on`."""
     checkout = data / "handbook"

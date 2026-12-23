@@ -25,6 +25,7 @@ import socket
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -73,7 +74,65 @@ def tool_specs(tools: list) -> list[ToolSpec]:
 
 
 # The tools whose calls aren't worth a line of their own in the log (their output is reported elsewhere).
-QUIET_TOOLS = ("run", "check", "update_dependencies")
+class Steps:
+    """The agent's steps in one attempt, each shown as it happens, numbered, with the time since the attempt
+    began: its tool calls (`tool(read_file): …`) and what it says between them (`agent: …`). So the output
+    says how far the agent has got and how fast, whichever backend runs it. (The most tool calls it may make,
+    max_tool_calls, isn't shown: the agent rarely comes near it.)"""
+
+    COMMAND = 140   # how much of a shell command a line shows
+
+    def __init__(self, log, clock=time.monotonic):
+        self.log, self.clock = log, clock
+        self.count, self.tools, self.started = 0, 0, clock()
+
+    def elapsed(self) -> str:
+        minutes, seconds = divmod(int(self.clock() - self.started), 60)
+        hours, minutes = divmod(minutes, 60)
+        return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
+
+    def describe(self, name: str, arguments: dict) -> str:
+        """What the step does, in a line: `tool(name): what it works on`."""
+        if name == "run":
+            command = " ⏎ ".join(line.strip() for line in str(arguments.get("command", "")).strip().splitlines())
+            detail = command if len(command) <= self.COMMAND else command[:self.COMMAND - 1] + "…"
+        elif name == "check":
+            detail = "the reviewers' CI checks"
+        elif name == "review":
+            detail = "the reviewers' AI checks, on the change so far"
+        elif name == "update_dependencies":
+            detail = arguments.get("package", "")
+        elif name == "submit":
+            detail = arguments.get("title", "")
+        else:
+            detail = arguments.get("path") or arguments.get("folder") or arguments.get("pattern") \
+                or arguments.get("url") or ""
+        return f"tool({name}): {detail}" if detail else f"tool({name})"
+
+    def show(self, name: str, arguments: dict) -> None:
+        self.count += 1
+        self.tools += 1
+        self.log(f"  [{self.count} · {self.elapsed()}] {self.describe(name, arguments or {})}")
+
+    def say(self, text: str) -> None:
+        """What the agent says between tool calls: a numbered step too, its later lines lined up under the first."""
+        lines = [line.rstrip() for line in text.strip().splitlines()] or [""]
+        self.count += 1
+        lead = f"  [{self.count} · {self.elapsed()}] agent: "
+        self.log(lead + lines[0] + "".join("\n" + (" " * len(lead) + line if line else "") for line in lines[1:]))
+
+    def summary(self) -> str:
+        return (f"{self.count} step{'' if self.count == 1 else 's'} in {self.elapsed()}, "
+                f"{self.tools} of them tool call{'' if self.tools == 1 else 's'}")
+
+
+def say(ctx, text: str) -> None:
+    """Show what the agent says, as a step of the attempt under way (or plainly, outside one)."""
+    steps = getattr(ctx, "steps", None)
+    if steps is not None:
+        steps.say(text)
+    else:
+        ctx.log(text)
 
 
 class ToolBox:
@@ -83,10 +142,11 @@ class ToolBox:
     Returns (text, is_error).
     """
 
-    def __init__(self, tools: list, log, max_calls: int):
+    def __init__(self, tools: list, log, max_calls: int, steps: Steps | None = None):
         self.tools = {spec.name: spec for spec in tool_specs(tools)}
         self.log = log
         self.max_calls = max_calls
+        self.steps = steps or Steps(log)
         self.calls = 0
         self.lock = threading.Lock()
 
@@ -99,10 +159,7 @@ class ToolBox:
             if self.calls > self.max_calls and name not in ("submit", "abandon"):
                 return ("You have used all your tool calls for this change. "
                         "Call submit now, describing what you did and what is left."), True
-            if name not in QUIET_TOOLS:
-                detail = arguments.get("path") or arguments.get("folder") or arguments.get("pattern") \
-                    or arguments.get("url") or ""
-                self.log(f"  {name} {detail}".rstrip())
+            self.steps.show(name, arguments)
             try:
                 return str(tool.call(arguments)), False
             except Exception as error:  # noqa: BLE001 - reported to the agent

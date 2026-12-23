@@ -19,6 +19,8 @@ The **Workflow** page (`#workflow`; the old `#goals` and `#activity` links open 
 
 **Pages.** Every question, direction and paper has its own page (`#question/<id>`, `#direction/<id>`, `#paper/<arXiv id>`; an old `#goal/<id>` link opens `#question/<id>`), opened from its title on the Workflow page. A maintainer files it under Physlib folders there. It has the same layout for each: a header with **Work on this …** (the `physlib-frontier work --question/--direction/--paper <id>` command to copy), its history and files on the Core server, then its description (a paper's abstract), its discussion, the writers' scratchpad, and the changes made for it lately. A question's page also has its evidence, as a tab per file, and its progress; a paper's has its results and how each is linked to the library. The description and evidence can be hidden, and the browser remembers it.
 
+**Maintainer page** (`#maintainer`, for maintainers only): proposals to approve or reject, the Arena's own changes a reviewer sent back (review again, or withdraw), writers' changes the reviewers couldn't vote on (ask for them to be reviewed again), the people the Arena knows of with their roles, and everyone's reviewer keys. A maintainer makes someone a **trusted reviewer** there; once their public key is in `Reviewer/reviewer.toml` (their Profile page helps them open an issue asking for it), they can do the reviewer servers' security checks and code reviews on their own computer (`physlib-frontier review`; the build and CI stay on the servers). The Arena only passes those jobs between the servers and trusted reviewers and keeps them for a day ([`backend/review_desk.py`](backend/review_desk.py)); the servers check every answer ([`Reviewer/README.md`](../Reviewer/README.md#trusted-reviewers)).
+
 **Moderation.** A maintainer can edit, move or remove what is already in PhyslibFrontier, from **Edit, move or remove** on a question's or direction's page, or **Remove this paper** on a paper's page. Editing rewrites the question's or direction's whole file. Moving makes a question a direction (its evidence is removed) or a direction a question. Removing deletes a question with its evidence, a direction, or a paper with its links; code in the library stays. Like an approval, each action opens one change on the Core server, as the Arena's Gerrit account, for one of the tasks `edit-question`, `edit-direction`, `question-to-direction`, `direction-to-question`, `remove-question`, `remove-direction` or `remove-paper` (see `Writer/tasks.toml`), with the maintainer on its `Approved-by:` line and an optional reason. It takes effect when the reviewers merge it.
 
 The landing page (the address with nothing after it, and the wordmark) introduces the Arena and shows how to run a writer on your own Claude subscription, in two lines (see [`Writer/README.md`](../Writer/README.md)), and the header links to the repository on the Core server and to its read-only copy on GitHub.
@@ -28,8 +30,8 @@ The writer and reviewer agents never talk to the Arena. They read `Questions/`, 
 | File | Holds |
 | --- | --- |
 | `Basic.md` | The evidence for a physicist, and the work's status |
-| `Challenge.lean` | The question stated in Lean |
-| `Solution.lean` | Its proof |
+| `Challenge.lean` | The question stated in Lean, as lemmas left unproved (`sorry`) |
+| `Solution.lean` | Its proof: the same lemmas, with the same statements, proved |
 
 `Basic.md` is strictly evidence: what that Lean, or Lean in the library, shows. The writers' notes for each other go in `Questions/<id>/Scratchpad.md`, which the question's page shows below the evidence, folded.
 

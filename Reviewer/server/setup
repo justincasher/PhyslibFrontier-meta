@@ -56,6 +56,9 @@ esac
 say "Checking the host"
 command -v docker >/dev/null || die "Docker is not installed."
 docker compose version >/dev/null 2>&1 || die "The Docker compose plugin is missing (docker compose)."
+# The build mounts Mathlib from the dependencies volume with volume-subpath ([ci] read_only_packages), new in Docker 26.
+docker_major=$(docker version --format '{{.Server.Version}}' 2>/dev/null | cut -d. -f1)
+[ "${docker_major:-0}" -ge 26 ] 2>/dev/null || die "Docker 26 or later is needed (this is $(docker version --format '{{.Server.Version}}' 2>/dev/null))."
 docker info >/dev/null 2>&1 || die "Docker is not running, or this user can't use it."
 command -v git >/dev/null || die "git is not installed."
 command -v curl >/dev/null || die "curl is not installed."

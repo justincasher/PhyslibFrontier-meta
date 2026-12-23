@@ -121,6 +121,16 @@ class ReviewUnavailable(Exception):
     """The AI couldn't give a verdict on this change; a person needs to review it."""
 
 
+# Anthropic answers an account out of credit, or at the spend or usage limit its owner set (as the Arena asks
+# them to), with "400 Bad Request" and one of these in its message.
+OUT_OF_CREDIT_WORDS = ("credit balance", "usage limit", "spend limit", "spending limit", "billing", "quota")
+KEY_LIKE = re.compile(r"sk-[A-Za-z0-9_-]{6,}|pfr_[A-Za-z0-9_-]{6,}")
+
+
+def redact(text: str, limit: int = 300) -> str:
+    return KEY_LIKE.sub("[redacted]", text.replace("\n", " "))[:limit]
+
+
 # The sections the reviewer's prompt is built from. The change's own text
 # (commit message, file names, diff, question) can't open or close them.
 SECTION_TAG = re.compile(r"</?\s*(task|question|direction|paper|change|commit_message|changed_files|diff)\s*>",
@@ -211,13 +221,19 @@ class AIReviewer:
             return "invalid", "Anthropic refused the key: it was revoked, is wrong, or can't use the model."
         if isinstance(error, anthropic.RateLimitError):
             return "rate_limited", "The key reached its rate limit at Anthropic; it rests for an hour."
-        if isinstance(error, anthropic.BadRequestError) and "credit balance" in str(error).lower():
+        if isinstance(error, anthropic.BadRequestError) and any(
+                words in str(error).lower() for words in OUT_OF_CREDIT_WORDS):
             return "out_of_credit", "The key's account is out of credit, or reached its spend limit; it is tried again later."
         return None
 
     @staticmethod
     def error_name(error: Exception) -> str:
         return type(error).__name__
+
+    @staticmethod
+    def error_detail(error: Exception) -> str:
+        """What the provider said, briefly, for the server's log: never anything like a key."""
+        return redact(str(getattr(error, "message", "") or error))
 
     def _ask(self, system: str, content: list[dict], schema: dict, effort: str) -> dict:
         ai = self.cfg["ai"]
@@ -375,6 +391,10 @@ class OpenAIReviewer(AIReviewer):
         if error.status == 429:
             return "rate_limited", "The key reached its rate limit at OpenAI; it rests for an hour."
         return None
+
+    @staticmethod
+    def error_detail(error: Exception) -> str:
+        return redact(str(error))
 
     @staticmethod
     def error_name(error: Exception) -> str:

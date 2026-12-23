@@ -25,3 +25,5 @@ The change must do what its task describes, in a way a maintainer would be glad 
 ## 3. Change only what the task needs
 
 The change may only modify the files its task allows, and only in ways the task needs. Unrelated fixes, however good, belong in a change of their own.
+
+The version bump may change a question's `Evidence/Challenge.lean`, but only as the new versions force (a renamed declaration, a changed notation), so that every statement in it means exactly what it did before. A changed challenge that is weaker, stronger or about something else, or that drops or adds a lemma to prove, fails this page, however well the rest of the bump is done. The commit description must give each changed statement before and after, and say why it means the same.

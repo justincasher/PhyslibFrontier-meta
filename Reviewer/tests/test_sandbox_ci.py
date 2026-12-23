@@ -44,8 +44,13 @@ class CiSteps(unittest.TestCase):
         self.assertEqual([s.name for s in steps], ["packages", "build", "10-copyright", "20-style"])
         copy, build, *scripts = self.runs
         self.assertEqual(self.option(copy, "--runtime"), "runc")
-        self.assertIn("rm -rf /work/.lake && mkdir -p /work/.lake/packages && cp -a /deps/. /work/.lake/packages/", copy[-1])
+        self.assertIn("rm -rf /work/.lake && mkdir -p /work/.lake/packages && ", copy[-1])
+        self.assertIn("find /deps -mindepth 1 -maxdepth 1 ! -name mathlib -exec cp -a -t /work/.lake/packages/ {} + && "
+                      "mkdir /work/.lake/packages/mathlib", copy[-1])
         self.assertIn("type=volume,src=physlib-reviewer-deps-abc,dst=/deps,readonly", copy)
+        # Mathlib isn't copied: the build mounts it read-only, straight from the dependencies.
+        self.assertIn("type=volume,src=physlib-reviewer-deps-abc,dst=/work/.lake/packages/mathlib,readonly,"
+                      "volume-subpath=mathlib", build)
         for args in (copy, build, *scripts):   # every container: no network, no capabilities, read-only root
             self.assertEqual(self.option(args, "--network"), "none")
             self.assertEqual(self.option(args, "--cap-drop"), "ALL")
@@ -93,7 +98,20 @@ class CiSteps(unittest.TestCase):
             steps = self.box.ci("physlib-reviewer-deps-abc", self.logs)
         self.assertEqual([s.name for s in steps], ["packages", "build", *names])   # in name order
         self.assertEqual([s.passed for s in steps[2:]], [True, False, True, True, True])   # all run, even after one fails
-        self.assertEqual(most[0], self.box.cfg["ci"]["script_parallel"])
+        self.assertEqual(most[0], min(len(names), self.box.cfg["ci"]["script_parallel"]))
+
+    def test_without_read_only_packages_everything_is_copied(self):
+        self.box.cfg["ci"]["read_only_packages"] = []
+        self.ci()
+        copy, build = self.runs[0], self.runs[1]
+        self.assertIn("rm -rf /work/.lake && mkdir -p /work/.lake/packages && cp -a /deps/. /work/.lake/packages/", copy[-1])
+        self.assertFalse(any("volume-subpath" in a for a in build))
+
+    def test_a_read_only_package_must_be_a_plain_name(self):
+        for bad in ("../x", "a b", ".lake", "x;rm"):
+            self.box.cfg["ci"]["read_only_packages"] = [bad]
+            with self.assertRaises(ValueError):
+                self.ci()
 
     def test_a_failed_copy_stops_before_the_build(self):
         steps = self.ci(failing=("cp -a",))

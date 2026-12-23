@@ -169,6 +169,55 @@ def full(world, n):
     free_work(world, full=True)
 
 
+@steps.step("no one is doing the version bump")
+def bump_free(world):
+    world.taken_items = {}
+
+
+@steps.step("another writer's change {number} for the version bump is open")
+def bump_taken(world, number):
+    other = change([message(0, changelog.CLAIM, "Working on the version bump.", 1)], 1, owner=OTHER, task="Task: bump")
+    other["_number"] = int(number)
+    other["owner"] = {"_account_id": OTHER, "name": "Ada"}
+    world.taken_items = {changelog.BUMP: other}
+
+
+@steps.step("I start the version bump")
+def start_bump(world):
+    world.claimed, world.stopped = [], None
+    taken = getattr(world, "taken_items", {})
+    if getattr(world, "full", False):
+        taken = {("question", "q"): None, ("direction", "d"): None}   # mine, as many as I may hold: not the bump
+
+    def opened(cfg, env, path, body=None):
+        world.claimed.append(body["subject"])
+        return {"_number": 91, "id": "PhyslibFrontier~91", "change_id": "I91"}
+    with mock.patch.object(main, "gerrit_request", side_effect=opened), \
+            mock.patch.object(main, "open_changes", return_value=[]), \
+            mock.patch.object(main.Claim, "note"), mock.patch.object(main, "log"):
+        try:
+            world.claim = main.claim_task({"core": {"url": "https://frontier/", "project": "PhyslibFrontier",
+                                                    "branch": "main"}}, {}, CONFIG, "bump",
+                                          "Bump Physlib, Mathlib and Lean versions.", taken)
+        except SystemExit as stop:
+            world.stopped = str(stop)
+
+
+@steps.step('the writer claims the version bump, as "{words}"')
+def claims_bump(world, words):
+    assert world.stopped is None, world.stopped
+    assert len(world.claimed) == 1 and world.claimed[0].startswith(words + ":"), world.claimed
+    assert "\n\nTask: bump" in world.claimed[0] and "Bump: " not in world.claimed[0], world.claimed[0]
+    assert world.claim.item == changelog.BUMP
+
+
+@steps.step("the writer stops before the agent starts, saying change {number} is doing it")
+def stops_bump(world, number):
+    assert world.claimed == [], world.claimed
+    assert world.stopped and f"in change {number}: one writer does it at a time" in world.stopped, world.stopped
+    assert world.stopped.startswith("The version bump is being done by"), world.stopped
+
+
 @steps.step("the writer chooses a task")
 def choose(world):
     seen = []
@@ -640,6 +689,36 @@ def open_change(world, question):
     world.reviews = [question_change(question, [verdict(1, PASSED)], status="MERGED")]
 
 
+@steps.step('my claim on "{question}" was left by a run that stopped before uploading anything')
+def leftover_claim(world, question):
+    claim = message(0, changelog.CLAIM, f"Working on question {question}.", 1)
+    found = question_change(question, [claim])
+    found["work_in_progress"] = True
+    world.open.append(found)
+    # The new change the round makes then passes and merges.
+    world.reviews = [question_change(question, [verdict(1, PASSED)], status="MERGED")]
+
+
+@steps.step('my change for "{question}" was being revised by a run that stopped part-way')
+def leftover_revision(world, question):
+    claim = message(0, changelog.CLAIM, f"Working on question {question}.", 1)
+    again = message(40, changelog.WORKING_AGAIN, "Working again.", 1)
+    found = question_change(question, [claim, verdict(1, SENT_BACK), again])
+    found["work_in_progress"] = True
+    world.open.append(found)
+
+
+@steps.step("it gives back that claim")
+def gives_back(world):
+    assert any(path.endswith("/abandon") for path in world.requests), world.requests
+
+
+@steps.step("it takes that change out of work in progress")
+def out_of_wip(world):
+    assert any(path.endswith("/ready") for path in world.requests), world.requests
+    assert not any(path.endswith("/abandon") for path in world.requests), world.requests
+
+
 @steps.step("the reviewers will send it back, then pass it, and it will merge")
 def back_then_merged(world):
     world.reviews = [question_change(world.question, [verdict(1, SENT_BACK)]),
@@ -675,9 +754,11 @@ def next_round(world):
         world.waited += 1
         return world.reviews.pop(0)
 
+    world.requests = []
     with mock.patch.multiple(main, load_env=mock.DEFAULT, choose_agent=mock.DEFAULT, read_settings=mock.DEFAULT,
                              my_account=lambda cfg, env: ME, open_changes=lambda cfg, env: world.open,
                              run_round=run_round, wait_for_verdict=wait_for_verdict,
+                             gerrit_request=lambda cfg, env, path, body=None: world.requests.append(path),
                              log=lambda text: world.logged.append(str(text))):
         try:
             world.result, world.stopped = main.focused_round(world.args, ("question", world.question), CORE, CONFIG, TASKS,

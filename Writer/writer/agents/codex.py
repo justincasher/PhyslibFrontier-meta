@@ -306,7 +306,7 @@ def run(cfg: dict, system: str, note: str, ctx, tools: list, document=None) -> d
         tools = [*tools, _paper_tool(document)]
         system += "\nUse read_paper for the PDF. Page numbers start at 1."
     system += "\nUse Writer MCP tools for all project operations. Call submit when finished."
-    server = ToolServer(tools, ctx.log, s.get("max_tool_calls", 300))
+    server = ToolServer(tools, ctx.log, s.get("max_tool_calls", 300), getattr(ctx, "steps", None))
     try:
         _exec(s, system, note or "Start on the task.", server=server)
     finally:
