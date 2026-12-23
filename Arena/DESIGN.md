@@ -6,7 +6,7 @@ It is a React site built with Vite, in [`web/src`](web/src):
 
 | Folder | Holds |
 | --- | --- |
-| [`pages/`](web/src/pages) | A folder for each page: `home`, `workflow`, `entry` (a question, a direction or a paper), `submit`, `profile`, `holding`, `moderate`, `about` (its short pages, and `Guide.jsx`, which they share), `reviewing` (how review works, and the handbooks), `technical`, `behaviour`. |
+| [`pages/`](web/src/pages) | A folder for each page: `home`, `goals`, `workflow`, `entry` (a question, a direction or a paper), `submit`, `profile`, `maintainer`, `moderate`, `about` (its short pages, and `Guide.jsx`, which they share), `reviewing` (how review works, and the handbooks), `technical`, `behaviour`. |
 | [`site/`](web/src/site) | What surrounds every page: the header and its menus, the phone menu, the footer, the light/dark switch and signing in. |
 | [`ui/`](web/src/ui) | Small pieces several pages use: symbols, dialogs, copy buttons, chips, Markdown, maths and Lean code. |
 | [`lib/`](web/src/lib) | Everything that isn't shown: the API, addresses, dates, and reading Markdown, Lean and changes. Its tests are beside it. |
@@ -31,4 +31,4 @@ Text people submitted is only ever shown as text: never use `dangerouslySetInner
 
 ## Before merging a change to the pages
 
-Run `pnpm test:unit` in `web/`. Check the page in light and dark mode, at phone and desktop widths, and with the keyboard alone.
+Run `pnpm test:unit` and `pnpm exec playwright test` in `web/`. Check the page in light and dark mode, at phone and desktop widths, and with the keyboard alone.
