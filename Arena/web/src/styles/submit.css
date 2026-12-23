@@ -1,0 +1,5 @@
+.proposal-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 8px; }
+#submit-form > :is(.proposal-actions, .proposal-facet, #proposal-description-label) { margin-top: .875rem; }
+#submit-form[data-locked] > :not(.proposal-actions, #submit-status) { opacity: .45; }
+.proposal-help { margin: .5rem 0 0; color: var(--muted); font-size: .75rem; line-height: 1.5; }
+#submit-status { color: var(--foreground); }

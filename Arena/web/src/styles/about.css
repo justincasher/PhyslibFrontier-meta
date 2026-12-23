@@ -1,0 +1,57 @@
+/* A page of About, or of the handbooks, is a column of text in the middle; each part of it starts
+   under a hairline. */
+.guide-page { max-width: 46rem; margin-inline: auto; }
+.guide-page .view-lead { margin-bottom: 2.25rem; }
+.guide-section { padding-block: 1.75rem 2.25rem; border-top: 1px solid var(--border); }
+.guide-section > h2 { font: 400 var(--title-xs)/1.2 var(--serif); letter-spacing: -.015em; }
+.guide-text { margin-top: .75rem; font-size: 1.0625rem; line-height: 1.65; }
+.guide-text > * + * { margin-top: 1.1rem; }
+.guide-text :is(ul, ol) { margin-bottom: 0; padding-left: 1.4rem; }
+.guide-text li + li { margin-top: .4rem; }
+.guide-text li::marker { color: var(--muted); }
+.guide-text strong { font-weight: 600; }
+.guide-text code { padding: .1em .35em; border-radius: var(--radius); background: color-mix(in srgb, var(--foreground) 7%, transparent); font: .9em var(--mono); overflow-wrap: anywhere; }
+.guide-text .guide-steps li + li { margin-top: .8rem; }
+.guide-text h3.about-subheading { margin-top: 2.25rem; font-size: 1.125rem; font-weight: 600; line-height: 1.3; letter-spacing: -.01em; }
+.guide-text h3.about-subheading:first-child { margin-top: 0; }
+.guide-text h3.about-subheading + p { margin-top: .5rem; }
+.guide-text .run-writer-steps { gap: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); list-style: none; }
+.guide-text .run-writer-steps li { display: flex; align-items: baseline; gap: 1rem; margin: 0; padding: .8rem 1.1rem; }
+.guide-text .run-writer-steps li + li { border-top: 1px solid var(--border); }
+.guide-text .run-writer-steps li > code { flex: 1; min-width: 0; max-width: none; padding: 0; background: none; font-size: var(--text-md); }
+/* The maintainers. */
+.guide-text .team-section-note { color: var(--muted); }
+.guide-text .team-maintainers { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .75rem; padding: 0; list-style: none; }
+.guide-text .team-maintainer { margin: 0; padding: 1.1rem 1.3rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.team-maintainer h3 { font-size: 1rem; font-weight: 500; letter-spacing: -.01em; }
+.team-maintainer a { font-size: var(--text-md); text-decoration: none; }
+.team-maintainer a:hover { text-decoration: underline; }
+
+/* What to do after reading a page. */
+.guide-next { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; padding-top: 1.75rem; border-top: 1px solid var(--border); }
+.guide-text .guide-note, .guide-note { color: var(--muted); font-size: var(--text-md); line-height: 1.6; }
+.guide-page > .guide-note { margin-bottom: 2rem; }
+.guide-text .picker { font-weight: 500; }
+.guide-text .picker-list { font-weight: 400; }
+
+/* Names with what each means. */
+.guide-facts { margin: 0; }
+.guide-facts > div { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: .15rem 1.5rem; padding: .7rem 0; }
+.guide-facts > div + div { border-top: 1px solid var(--border); }
+.guide-facts dt { font-weight: 500; line-height: 1.5; }
+.guide-facts dd { margin: 0; color: var(--muted); line-height: 1.5; }
+
+/* Steps in order, top to bottom, joined by a line: each one's name, and what happens beside it. */
+.step-line { --line: color-mix(in srgb, var(--accent) 35%, var(--background)); max-width: 46rem; margin: 0 0 2.25rem; padding: 0; list-style: none; counter-reset: step; }
+.step-line li { position: relative; display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: .1rem 1.25rem; padding: 0 0 1.15rem 2.75rem; counter-increment: step; font-size: 1.0625rem; line-height: 1.6; }
+.step-line li:last-child { padding-bottom: 0; }
+.step-line li::before { content: counter(step); position: absolute; top: 0; left: 0; display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border: 1.5px solid var(--accent); border-radius: 50%;
+  color: var(--accent); font: 500 var(--text-sm)/1 var(--font-sans); }
+.step-line li:last-child::before { background: var(--accent); color: var(--background); }
+.step-line li:not(:last-child)::after { content: ""; position: absolute; top: 1.75rem; bottom: 0; left: .82rem; width: 1.5px; background: var(--line); }
+.step-line strong { font-weight: 500; }
+.step-line strong a { color: inherit; text-decoration-color: var(--line); text-underline-offset: .2em; }
+.step-line strong a:hover { color: var(--accent); }
+@media (max-width: 760px) {
+  .step-line li, .guide-facts > div { grid-template-columns: minmax(0, 1fr); }
+}

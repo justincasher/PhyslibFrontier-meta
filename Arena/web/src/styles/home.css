@@ -1,0 +1,34 @@
+/* The bigger buttons of a page's opening, as on physlib.io. */
+.button.button--large { min-height: 2.75rem; padding-inline: 1.15rem; font-size: var(--text-lg); }
+
+/* ---- Home: a page to start from ---------------------------------------
+   What the Arena is, beside the grid; then one row for each way to help: its name on the left, how on the right. */
+.landing-intro { position: relative; isolation: isolate; padding-bottom: clamp(3.5rem, 6vw, 5rem); }
+.landing-intro h1 { max-width: 12ch; font: 400 clamp(2.75rem, 5.6vw, 4.5rem)/1.04 var(--serif); letter-spacing: -.024em; }
+/* The grid runs from beside the words to the window's edge, and up to the header. It has no frame: it fades out on every side. */
+.landing-ripple { position: absolute; z-index: -1; top: calc(-1 * clamp(3rem, 6vw, 4.5rem)); left: calc(50% - 50vw); width: 100vw; height: calc(100% + clamp(3rem, 6vw, 4.5rem)); color: var(--accent);
+  --grid-line: color-mix(in srgb, var(--accent) 34%, var(--background));
+  -webkit-mask-image: linear-gradient(90deg, transparent 44%, #000 72%), linear-gradient(#000 62%, transparent 98%); -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(90deg, transparent 44%, #000 72%), linear-gradient(#000 62%, transparent 98%); mask-composite: intersect; }
+.landing-lead { max-width: 27rem; margin-top: 1.25rem; color: var(--muted); font-size: var(--text-lead); line-height: 1.5; }
+.landing-actions { display: flex; flex-wrap: wrap; gap: .625rem; margin-top: 1.75rem; }
+.landing-links { display: grid; justify-items: start; gap: .4rem; margin-top: 2rem; font-size: var(--text-md); }
+.landing-links a { color: var(--muted); text-decoration: none; }
+.landing-links a:hover { color: var(--accent); }
+
+.landing-row { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 1.25rem clamp(2.5rem, 6vw, 5rem); padding-block: clamp(2.5rem, 4vw, 3.5rem); border-top: 1px solid var(--border); }
+.landing-row:last-child { padding-bottom: 0; }
+.landing-row h2 { font: 400 var(--title-md)/1.3 var(--serif); letter-spacing: -.015em; }
+.landing-row > div > p { max-width: 40rem; color: var(--muted); font-size: 1.0625rem; line-height: 1.6; }
+.landing-row .run-writer-steps { gap: 0; margin: 1.5rem 0 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); list-style: none; }
+.landing-row .run-writer-steps li { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: .85rem 1.1rem; }
+.landing-row .run-writer-steps li + li { border-top: 1px solid var(--border); }
+.landing-row .run-writer-steps li > code { max-width: none; padding: 0; background: none; font-size: var(--text-sm); line-height: 1.6; }
+/* What a writer needs, folded away until asked for. */
+.writer-setup { margin-top: 1rem; color: var(--muted); font-size: var(--text-md); line-height: 1.6; }
+.writer-setup summary { width: fit-content; color: var(--accent); cursor: pointer; }
+.writer-setup p { max-width: 40rem; margin-top: .6rem; }
+.writer-setup code { font-family: var(--mono); font-size: .92em; overflow-wrap: anywhere; }
+.landing-row .run-reviewer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.25rem; margin-top: 1.25rem; font-size: var(--text-lg); }
+@media (max-width: 900px) { .landing-row { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .landing-ripple { display: none; } }

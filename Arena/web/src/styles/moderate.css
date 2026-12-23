@@ -1,0 +1,11 @@
+/* Moderation: a maintainer edits, moves or removes a question, direction or paper. */
+.moderate-tools { display: grid; gap: 2.5rem; max-width: 880px; }
+.moderate-reason { display: grid; gap: 4px; font-weight: 600; }
+.moderate-reason .optional-note { font-weight: 400; color: var(--muted); }
+.moderate-reason input { width: 100%; }
+.moderate-box { padding-top: 1.5rem; border-top: 1px solid var(--border); }
+.moderate-box .section-title { margin-top: 0; }
+.moderate-box p:has(> button) { margin: 12px 0 0; }
+.moderate-box textarea { display: block; width: 100%; min-height: 18rem; font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; line-height: 1.5; }
+.moderate-danger { color: var(--background); background: var(--danger); border-color: var(--danger); }
+.moderate-danger:hover { filter: brightness(1.1); }

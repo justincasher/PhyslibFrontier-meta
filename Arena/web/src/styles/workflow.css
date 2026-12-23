@@ -1,0 +1,120 @@
+.event-submitted { --stage: var(--status-yellow); --stage-ink: var(--status-yellow-ink); --stage-edge: var(--status-yellow-edge); }
+.event-claim { --stage: var(--status-violet); }
+.event-upload, .event-progress { --stage: var(--status-blue); }
+.event-sent_back { --stage: var(--status-vermilion); }
+.event-approved, .event-review { --stage: var(--status-teal); }
+.event-merged { --stage: var(--status-navy); }
+.event-abandoned { --stage: color-mix(in oklab, var(--foreground) 35%, var(--background)); }
+.activity-feed { margin: 12px 0 0; padding: 0 0 0 14px; list-style: none; border-left: 1px solid var(--border); }
+.event { position: relative; display: grid; gap: 1px; padding: 0 0 14px 14px; font-size: .8125rem; line-height: 1.5; overflow-wrap: anywhere; }
+/* Each entry's symbol sits on the log's line, in a ring of its stage's colour. */
+.log-badge { position: absolute; left: -24.5px; top: 0; display: grid; place-items: center; width: 20px; height: 20px;
+  border: 1.5px solid var(--stage-edge); border-radius: 50%; background: var(--background); color: var(--foreground);
+  box-shadow: 0 0 0 3px var(--background); }
+.log-badge .icon { width: 12px; height: 12px; stroke-width: 2.4; }
+.event a { color: var(--foreground); text-decoration: none; }
+.event a:hover { color: var(--accent); text-decoration: underline; }
+
+.event-detail { margin: 2px 0 0; color: var(--muted); font-size: .75rem; line-height: 1.45; white-space: pre-line;
+  display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 6; }
+
+.activity-feed { border-left: 0; padding-left: 21px;
+  background: linear-gradient(var(--border), var(--border)) 6px 0 / 1px 100% no-repeat; }
+.activity-feed::-webkit-scrollbar { display: none; }
+
+/* ---- Workflow: how many goals and changes are in each stage, and a table of the chosen one ---- */
+/* Kept low, so that a page of the table fits in the window: little above the table, and one line a row. */
+.arena-main:has(> .progress) { padding-block: 1.75rem 2.5rem; }
+.workflow-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1.25rem; }
+.workflow-head h1 { margin: 0; font-size: 2.25rem; }
+.workflow-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-left: auto; }
+.workflow-status { min-height: 1.5em; color: var(--muted); font-size: var(--text-lg); }
+.progress .when { font: inherit; }
+
+/* The stages, in the order work goes through them. The chosen one has a line in its colour. */
+.stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 1rem 0 .9rem; border-bottom: 1px solid var(--border); }
+.stages button { display: flex; align-items: baseline; gap: .6rem; margin-bottom: -1px; padding: .6rem .5rem .7rem 0; border: 0; border-bottom: 2px solid transparent; background: none;
+  color: var(--muted); font: 500 var(--text-lg)/1.3 var(--font-sans); text-align: left; }
+.stage-count { font: 400 1.75rem/1.1 var(--serif); }
+.stages button:hover { color: var(--foreground); }
+.stages button[aria-pressed="true"] { border-color: var(--col); color: var(--foreground); }
+.stage-waiting { --col: var(--foreground); }
+.stage-working { --col: var(--status-violet); }
+.stage-review { --col: var(--status-blue); }
+.stage-merged { --col: var(--status-teal); }
+
+.stage-about { color: var(--muted); font-size: var(--text-lg); line-height: 1.55; }
+.stage-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; min-height: 2.25rem; }
+.stage-tools + .stage-about { margin-top: .4rem; }
+.stage-tools .picker { font-size: var(--text-md); }
+.stage-tools .picker { margin-left: auto; }
+.stage-tools .picker-list { right: 0; left: auto; }
+.stage-tools .picker-button { border-bottom: 0; color: var(--muted); }
+.work-filter { display: flex; flex-wrap: wrap; gap: 6px; }
+.work-filter .filter-chip { padding: .25rem .6rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--foreground); font-size: var(--text-sm); }
+.work-filter .filter-chip:hover { border-color: var(--accent); color: var(--accent); }
+.work-filter .filter-chip[aria-pressed="true"] { border-color: var(--foreground); background: var(--foreground); color: var(--background); }
+.progress-search { display: flex; flex: 1 1 9rem; align-items: center; gap: 8px; min-width: 0; max-width: 20rem; padding: 0 .75rem;
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--muted); }
+.progress-search:focus-within { border-color: var(--accent); }
+.progress-search input { flex: 1; min-width: 0; padding: 7px 0; border: 0; background: transparent; font-size: var(--text-md); outline: none; }
+
+/* A stage's table. Its columns keep their widths from page to page. */
+.stage-table { scroll-margin-top: calc(var(--header-height) + 1rem); }
+.stage-table table { width: 100%; border-collapse: collapse; border-bottom: 1px solid var(--border); table-layout: fixed; color: var(--muted); font-size: var(--text-md); line-height: 1.5; }
+.stage-table th { padding: .5rem 1.25rem .5rem 0; font-size: var(--text-sm); font-weight: 500; text-align: left; }
+.stage-table td { padding: .6rem 1.25rem .6rem 0; border-top: 1px solid var(--border); vertical-align: baseline; overflow-wrap: anywhere; }
+.stage-table :is(th, td):last-child { padding-right: 0; }
+.stage-table td a:not(.stage-title) { color: inherit; text-decoration: none; }
+.stage-table td a:hover { color: var(--accent); }
+.cell-type { width: 7.5rem; }
+.cell-merged { width: 9.5rem; }
+.cell-votes { width: 5.5rem; }
+.cell-writer { width: 11rem; }
+.cell-now { width: 13rem; }
+.cell-goal { width: 17rem; }
+.cell-time { width: 7rem; }
+.cell-action { width: 7rem; }
+.stage-merged :is(th, td).cell-action { width: 3.5rem; }
+td.cell-action { text-align: right; }
+.stage-title { color: var(--foreground); font-size: var(--text-lg); font-weight: 500; line-height: 1.45; letter-spacing: -.01em; text-decoration: none; }
+.stage-detail { margin-left: .75rem; font-size: var(--text-sm); }
+@media (min-width: 901px) {
+  .stage-table td:is(.cell-main, .cell-goal, .cell-writer) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stage-table td:is(.cell-main, .cell-goal) a:focus-visible { outline-offset: -2px; }
+}
+.stage-status { color: color-mix(in oklab, var(--col) 80%, var(--foreground)); }
+.stage-empty { margin-top: 1.5rem; padding: 1.25rem 0; border-top: 1px solid var(--border); color: var(--muted); }
+.stage-table .stage-details td { padding: 0 0 1.25rem; border-top: 0; }
+.stage-below { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; min-height: 2rem; margin-top: .6rem; color: var(--muted); font-size: var(--text-md); }
+.phone-only { display: none; }
+@media (max-width: 900px) {
+  .workflow-actions { flex-basis: 100%; margin-left: 0; }
+  .stage-detail { display: block; margin: .1rem 0 0; }
+  .stages button { display: grid; align-content: start; gap: .2rem; font-size: var(--text-sm); }
+  .stage-count { font-size: 1.75rem; }
+  .phone-only { display: inline; }
+  /* A row is its title, and the rest on a line under it. */
+  .stage-table :is(table, tbody) { display: block; }
+  .stage-table thead, .stage-table .cell-none, .stage-table td:empty { display: none; }
+  .stage-table tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem 1rem; padding: .85rem 0; border-top: 1px solid var(--border); }
+  .stage-table tr > td[class], .stage-table .stage-details td { width: auto; padding: 0; border: 0; }
+  .stage-table :is(.cell-main, .stage-details td) { flex-basis: 100%; }
+  .stage-table .stage-details { padding-top: 0; border-top: 0; }
+}
+
+.change-number { margin-inline-end: 2px; color: var(--muted); font-family: var(--mono); font-size: .92em; }
+.row-vote { display: flex; align-items: center; gap: 1px; margin-left: -4px; }
+.row-vote-button { padding: 1px 4px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 9px; line-height: 1.6; cursor: pointer; }
+.row-vote-button:hover { color: var(--foreground); background: var(--surface-secondary); }
+.row-vote-button[aria-pressed="true"] { color: var(--accent); }
+.row-vote-score { min-width: 1.2em; font: 500 12px/1 var(--mono); text-align: center; }
+
+/* "Work on this" and "Log": what they open is in a row of its own. */
+.work-on-button::after { content: " →"; }
+.work-on-button[aria-expanded="true"]::after { content: " ↓"; }
+.work-on-panel { display: grid; gap: .3rem; padding: .8rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.work-on-panel p:first-child { display: flex; justify-content: space-between; gap: 1rem; }
+.work-on-panel code { color: var(--foreground); font: var(--text-sm)/1.6 var(--mono); overflow-wrap: anywhere; user-select: all; }
+.work-on-panel .work-on-note a { color: var(--accent); }
+.work-on-note { font-size: var(--text-sm); }

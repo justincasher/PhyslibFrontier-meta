@@ -1,0 +1,150 @@
+/* Adapted for Physlib Arena from physlib.io's own styles, physlib-community/physlib-web-demo src/styles/tokens.css and site.css (Apache-2.0). */
+@font-face {
+  font-family: Geist;
+  src: url("/fonts/geist-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/fonts/geist-mono-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/* WiPhy's blue, shared by the site and the generated Lean reference. */
+:root {
+  --font-sans: Geist, ui-sans-serif, system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  /* physlib.io's headings: page titles and section headings, at regular weight. */
+  --serif: "STIX Two Text", "STIX Two", "Times New Roman", serif;
+  --site-max-width: 78rem;
+  --brand-blue: #0a72d6;
+  --brand-blue-tint: #e6f3fc;
+  --lib-blue: #a9d0f8;
+  /* physlib.io's palette: a pale paper page, ink text, slate and chalk in the dark. */
+  --paper: #f6f7f9;
+  --ink: #0e1722;
+  --slate: #0b1420;
+  --chalk: #e9edf2;
+  --chalk-muted: #94a1b1;
+  --line-dark: #243245;
+  --cherenkov: #1f4da3;
+  /* The strong blue of the main action on a page (Enter the Arena, Sign in, Submit): physlib.io's primary button. */
+  --interaction-blue: #2b6fdc;
+  --action-strong: var(--interaction-blue);
+  --action-strong-foreground: white;
+  --shadow-lg: 0 24px 60px #0b142040;
+  --shadow-menu: 0 1px 2px rgb(11 20 32 / .06), 0 16px 40px -8px rgb(11 20 32 / .22);
+  --navy: #0f2547;
+  /* physlib.io's sizes. The larger ones grow with the window. */
+  --text-sm: .8125rem;
+  --text-md: .875rem;
+  --text-lg: .9375rem;
+  --text-lead: clamp(1.125rem, 1.6vw, 1.3125rem);
+  --title-xs: 1.375rem;
+  --title-md: clamp(1.625rem, 2.8vw, 2.125rem);
+  --title-lg: clamp(2rem, 3.6vw, 3rem);
+  --title-xl: clamp(2.5rem, 5vw, 3.75rem);
+  --gutter: clamp(1.25rem, 4vw, 3rem);
+  --header-height: 62px;
+}
+
+/* physlib.io's geometry: small corners on tags and code, rounder ones on buttons, fields and cards. */
+:root {
+  --radius: 0.25rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-pill: 999px;
+}
+
+/* Light mode: physlib.io's paper page, white cards, ink text and its dark blue for links */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --accent: var(--cherenkov);
+  --accent-tint: var(--brand-blue-tint);
+  --accent-foreground: #fff;
+  --border: #d6dbe3;
+  --muted: #586271;
+  --surface: #fff;
+  --surface-secondary: #eef1f5;
+  --header-surface: color-mix(in srgb, #fff 62%, transparent);
+  --filter-border: var(--border);
+  --filter-text: var(--muted);
+  --filter-hover: var(--surface-secondary);
+  --success: #16803c;
+  --warning: #a15c07;
+  --danger: #b42318;
+}
+
+/* Dark mode: physlib.io's slate, with chalk text and its light blue for links. The parts that are
+   dark in either mode (the opening, the footer, the header over them) take the same colours. */
+[data-theme="dark"], [data-tone="dark"] {
+  color-scheme: dark;
+  --background: var(--slate);
+  --foreground: var(--chalk);
+  --accent: #6fb7ff;
+  --accent-tint: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  --accent-foreground: var(--slate);
+  --border: var(--line-dark);
+  --muted: var(--chalk-muted);
+  --surface: #101b2a;
+  --surface-secondary: #16233a;
+  --header-surface: color-mix(in srgb, var(--slate) 82%, transparent);
+  --filter-border: var(--border);
+  --filter-text: var(--muted);
+  --filter-hover: var(--surface-secondary);
+  --success: #72d4ac;
+  --warning: #e7bc67;
+  --danger: #ff9ba4;
+  --brand-blue-tint: #16233a;
+}
+
+/* Shared page defaults and the workspace frame. */
+:root {
+  --wordmark-accent: color-mix(in srgb, var(--brand-blue) 75%, transparent);
+  font: 16px/1.55 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  color: var(--foreground);
+  background: var(--background);
+}
+[data-theme="dark"], [data-tone="dark"] { --wordmark-accent: var(--lib-blue); }
+
+/* Status colours: one family with the site's blue. Each keeps the blue's depth and
+   strength and turns only the hue (yellow, vermilion, teal), so they sit together, and
+   each is dark or light enough for its chip's text to read at 5:1 or better. */
+:root {
+  --status-yellow: #f3c443; --status-yellow-edge: #a87c00; --status-yellow-ink: #1c1500;
+  --status-blue: #186cce;
+  --status-vermilion: #c73e1a;
+  --status-teal: #007984;
+  --status-navy: #0f244d;
+  --status-violet: #6b46c1;
+  --status-ink: #fff;
+}
+[data-theme="dark"] {
+  --status-yellow: #f5cc58; --status-yellow-edge: #f5cc58;
+  --status-blue: #7cb5f5;
+  --status-vermilion: #f58967;
+  --status-teal: #5dcbd1;
+  --status-navy: #e6effc;
+  --status-violet: #b9a2f5;
+  --status-ink: var(--background); --status-yellow-ink: var(--background);
+}
+
+/* The colours of Lean code. */
+:root, [data-theme="light"] {
+  --lean-keyword: #a626a4; --lean-declaration: #2f62d8; --lean-type: #a35c00; --lean-tactic: #0a7ea4;
+  --lean-string: #3b8a3a; --lean-number: #986801; --lean-comment: #6e7681; --lean-sorry: #c4232f;
+  --lean-attribute: #986801; --lean-operator: #6b4fa8;
+}
+[data-theme="dark"] {
+  --lean-keyword: #c678dd; --lean-declaration: #61afef; --lean-type: #e5c07b; --lean-tactic: #56b6c2;
+  --lean-string: #98c379; --lean-number: #d19a66; --lean-comment: #8b929b; --lean-sorry: #ff7b86;
+  --lean-attribute: #d19a66; --lean-operator: #b4a6e8;
+}

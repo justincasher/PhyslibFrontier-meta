@@ -1,0 +1,57 @@
+.file { padding: .8rem 0; border-bottom: 1px solid var(--border); }
+.file:first-child { border-top: 1px solid var(--border); }
+.file summary { cursor: pointer; font-family: var(--mono); font-size: .9rem; }
+.file[open] summary { margin-bottom: 10px; }
+
+/* ---- Handbooks, scores and checks ---- */
+/* The handbooks' pages by topic, a row each: its title, what it covers, and an arrow. */
+.handbook-group { max-width: 46rem; margin-bottom: 2.25rem; }
+.handbook-group h2 { margin: 0 0 .6rem; font: 400 var(--title-xs)/1.2 var(--serif); }
+.handbook-group ul { margin: 0; padding: 0; border-bottom: 1px solid var(--border); list-style: none; }
+.handbook-group a { display: grid; grid-template-columns: 11rem minmax(0, 1fr) auto; align-items: baseline; gap: .1rem 1.25rem; padding: .7rem .75rem; border-top: 1px solid var(--border); color: var(--muted); font-size: 1rem; line-height: 1.45; text-decoration: none; }
+.handbook-group strong { color: var(--accent); font-weight: 500; }
+.handbook-group i { color: var(--accent); font-style: normal; }
+.handbook-group a:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.handbook-group a:hover strong { text-decoration: underline; text-underline-offset: .2em; }
+
+/* One of them, on a page of its own. */
+.handbook-title { font-size: var(--title-lg); line-height: 1.12; }
+.handbook-title code { padding: 0; background: none; font-size: .85em; }
+.handbook-about { display: flex; flex-wrap: wrap; gap: .25rem 1.1rem; margin-bottom: 2rem; padding-bottom: 1.25rem; border-bottom: 1px solid var(--border); color: var(--muted); font-size: var(--text-md); }
+.handbook-text { font-size: 1.0625rem; line-height: 1.65; }
+.handbook-neighbours { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem 2rem; margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border); }
+.handbook-neighbours a { font-weight: 500; text-decoration: none; }
+.handbook-neighbours a:hover { text-decoration: underline; }
+.handbook-neighbours span { display: block; margin-bottom: .15rem; color: var(--muted); font-size: var(--text-sm); font-weight: 400; }
+.handbook-next { margin-left: auto; text-align: right; }
+.reader-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: .88rem; }
+
+.score-table { width: 100%; max-width: 46rem; margin-bottom: 1rem; border-collapse: collapse; border-top: 1px solid var(--border); }
+.score-table :is(th, td) { padding: .7rem 0; border-bottom: 1px solid var(--border); text-align: left; vertical-align: baseline; }
+.score-table th { width: 3.5rem; color: var(--score); font: 500 1rem/1.4 var(--mono); }
+.score-5 { --score: var(--success); }
+.score-4 { --score: color-mix(in srgb, var(--success) 45%, var(--warning)); }
+.score-3 { --score: var(--warning); }
+.score-2 { --score: color-mix(in srgb, var(--warning) 45%, var(--danger)); }
+.score-1 { --score: var(--danger); }
+.score-na { --score: var(--muted); }
+
+/* Checks and instructions: a line each, which opens. */
+.ci-list { border-bottom: 1px solid var(--border); }
+.ci-check { border-top: 1px solid var(--border); }
+.ci-check summary { display: grid; grid-template-columns: 11.5rem minmax(0, 1fr); align-items: baseline; gap: .1rem 1rem; padding: .65rem 0; font-size: var(--text-md); line-height: 1.5; cursor: pointer; list-style: none; }
+.ci-check summary::-webkit-details-marker { display: none; }
+.ci-check summary:hover > :first-child { color: var(--accent); }
+.guide-text .ci-check summary > code { padding: 0; background: none; font-size: var(--text-sm); }
+.ci-check summary > span { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.ci-check summary > span:first-child { grid-column: 1 / -1; color: var(--foreground); }
+.ci-check[open] summary > span { white-space: normal; }
+.ci-check > div { padding: 0 0 1.1rem 12.5rem; font-size: var(--text-md); }
+.ci-check > div p { margin: 0 0 .5rem; }
+.ci-check.prompt > div { padding-left: 0; }
+@media (max-width: 760px) {
+  .handbook-group a { grid-template-columns: minmax(0, 1fr) auto; }
+  .handbook-group span { grid-row: 2; }
+  .ci-check summary { grid-template-columns: minmax(0, 1fr); }
+  .ci-check > div { padding-left: 0; }
+}

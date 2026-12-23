@@ -1,0 +1,33 @@
+/* Markdown, maths and Lean code. */
+.md { line-height: 1.6; overflow-wrap: anywhere; }
+.md h2 { margin: 6px 0 10px; font-size: 1.35rem; }
+.md h3 { margin: 22px 0 8px; font-size: 1.08rem; }
+.md h4, .md h5, .md h6 { margin: 18px 0 6px; font-size: .98rem; }
+.md p { margin: 0 0 12px; }
+.md code { padding: 1px 5px; border-radius: 4px; background: var(--surface-secondary); font-family: var(--mono); font-size: .86em; }
+.md blockquote { margin: 0 0 12px; padding: 4px 14px; border-left: 3px solid var(--border); color: var(--muted); }
+.code { margin: 0; padding: 12px; border-radius: var(--radius); background: var(--surface-secondary); font-family: var(--mono); font-size: .85rem; line-height: 1.55; white-space: pre; overflow-wrap: anywhere; overflow-x: auto; }
+.md-code { margin: 0 0 14px; padding: 12px; border-radius: var(--radius); background: var(--surface-secondary); overflow-x: auto; }
+.md-code code { padding: 0; background: none; white-space: pre; }
+.md-list { margin: 0 0 12px; padding-left: 1.4em; }
+.md-list li { margin-bottom: 4px; }
+.md-table { width: 100%; margin: 0 0 14px; border-collapse: collapse; font-size: .9rem; }
+.md-table th, .md-table td { padding: 6px 10px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
+.md-table th { background: var(--surface-secondary); }
+.md-sublist { margin: 4px 0 6px; }
+.md-item-paragraph { margin: 8px 0 0; }
+.lean-code { line-height: 1.55; tab-size: 2; }
+.lean-code code { font-family: var(--mono); background: none; padding: 0; }
+.lean-keyword { color: var(--lean-keyword); font-weight: 600; }
+.lean-declaration { color: var(--lean-declaration); font-weight: 600; }
+.lean-type { color: var(--lean-type); }
+.lean-tactic { color: var(--lean-tactic); }
+.lean-string { color: var(--lean-string); }
+.lean-number { color: var(--lean-number); }
+.lean-comment, .lean-doc { color: var(--lean-comment); }
+.lean-comment { font-style: italic; }
+.lean-attribute { color: var(--lean-attribute); }
+.lean-operator { color: var(--lean-operator); }
+.lean-sorry { color: var(--lean-sorry); font-weight: 700; text-decoration: underline wavy; text-underline-offset: 3px; }
+/* The text keeps its own blank lines around a displayed equation, so KaTeX's margin would double the gap. */
+.prose .katex-display { margin: 0; }

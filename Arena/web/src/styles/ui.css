@@ -1,0 +1,158 @@
+/* The elements every page is made of. */
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+a { color: var(--accent); text-underline-offset: .2em; }
+button, input, textarea, select { font: inherit; }
+/* Links too: not every browser shows a hand over all of a link by itself. */
+a[href], button, summary { cursor: pointer; }
+button:disabled { cursor: default; opacity: .6; }
+input, textarea, select { border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--foreground); background: var(--surface); font-size: .875rem; padding: 7px 10px; }
+textarea { resize: vertical; }
+h1, h2, h3, h4, p { margin: 0; }
+h1, h2, h3 { text-wrap: balance; }
+main p, main li { text-wrap: pretty; }
+time { font-variant-numeric: tabular-nums; }
+html { scroll-padding-top: 88px; }
+/* The footer stays at the foot of the window on a short page. */
+#root { display: flex; flex-direction: column; min-height: 100vh; overflow-x: clip; }
+
+/* ---- Text -------------------------------------------------------------
+   As on physlib.io: STIX Two Text for page titles and section headings, Geist for everything else a person reads;
+   Geist Mono, the face of the wordmark, only for what the system reports: counts, times and identifiers. */
+.view-title, .page-title-editorial { margin: 0 0 .75rem; color: var(--foreground); font: 400 var(--title-xl)/1.04 var(--serif); letter-spacing: -.022em; text-wrap: balance; }
+.view-title { overflow-wrap: anywhere; }
+.view-lead { max-width: 42rem; margin: 1.25rem 0 clamp(2.5rem, 5vw, 3.5rem); color: var(--muted); font-size: var(--text-lead); line-height: 1.5; }
+.section-title { margin: clamp(3rem, 6vw, 4.5rem) 0 1rem; font: 400 var(--title-md)/1.12 var(--serif); letter-spacing: -.015em; }
+.muted { color: var(--muted); }
+.small { font-size: .8rem; margin: 2px 0 0; }
+.prose { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.55; }
+.activity-meta { margin: 4px 0 0; color: var(--muted); font-size: .75rem; }
+.when, .activity-meta time { color: var(--muted); font-family: var(--mono); font-size: .6875rem; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.optional-note { color: var(--muted); font-size: .75rem; font-weight: 400; }
+.suggest-steps { display: grid; gap: 10px; max-width: 75ch; padding-left: 1.3em; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- Buttons and links ---- */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 2.25rem;
+  padding: 6px .9rem;
+  border: 1px solid color-mix(in srgb, var(--foreground) 30%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: .875rem;
+  font-weight: 500;
+  letter-spacing: -.01em;
+  line-height: 1.3;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: opacity .15s, background-color .15s, border-color .15s;
+}
+.button:hover { border-color: var(--foreground); }
+.button:is(.primary, .button--blue-dark) { border-color: transparent; background: var(--action-strong); color: var(--action-strong-foreground); }
+.button:is(.primary, .button--blue-dark):hover { opacity: .85; }
+/* physlib.io's secondary button: white, with a grey outline that darkens on hover. */
+.button.button--secondary { border-color: color-mix(in srgb, var(--foreground) 30%, transparent); background: var(--surface); color: var(--foreground); }
+.button.button--secondary:hover { border-color: var(--foreground); }
+.text-button { padding: 0; border: 0; background: none; color: var(--accent); font-size: .8125rem; font-weight: 500; text-underline-offset: .2em; white-space: nowrap; }
+a.text-button { text-decoration: none; }
+.text-button:hover, a.text-button:hover { text-decoration: underline; }
+.sign-in-note .text-button { padding: 0; color: var(--accent); font: inherit; text-decoration: underline; }
+.nav-out { flex: none; color: var(--muted); }
+
+/* The symbols (ui/Icon.jsx): drawn in the text's colour, sized to the text. */
+.icon { flex: none; width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
+  stroke-linejoin: round; vertical-align: -.15em; }
+
+/* ---- Chips and tags ---- */
+.filter-chip, .kind-tag { border-radius: var(--radius); }
+.kind-tag { justify-self: start; color: var(--muted); font: 600 10px/1.3 var(--mono); letter-spacing: .07em; text-transform: uppercase; }
+.status { font-size: .75rem; color: var(--muted); }
+/* What is in a stage's colour takes it from its status or its kind of event. */
+[class*="status-"], [class*="event-"] { --stage-ink: var(--status-ink); --stage-edge: var(--stage); }
+.site-filter-bar { display: grid; gap: 6px; }
+.site-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.site-filter-bar .filter-chip {
+  flex: 0 0 auto;
+  padding: 5px 8px;
+  border: 1px solid var(--filter-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--filter-text);
+  font-size: 11px;
+  text-transform: lowercase;
+  white-space: nowrap;
+}
+.site-filter-bar .filter-chip:hover { background: var(--filter-hover); }
+.site-filter-bar .filter-chip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--accent-foreground); }
+/* A choice as a chip (ui/Chips.jsx). */
+.proposal-facet { min-width: 0; margin-inline: 0; padding: 0; border: 0; }
+.proposal-facet legend { padding: 0; margin-bottom: .375rem; font-size: .8125rem; }
+.proposal-facet .proposal-chip { position: relative; display: block; margin: 0; cursor: pointer; }
+.proposal-chip input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
+.proposal-chip .filter-chip { display: inline-flex; }
+.proposal-chip:hover .filter-chip { background: var(--filter-hover); color: var(--accent); }
+.proposal-chip input:checked + .filter-chip { border-color: var(--accent); background: var(--accent); color: var(--accent-foreground); }
+.proposal-chip input:focus-visible + .filter-chip { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The kinds of goal are always written Directions, Questions, Papers, not in lower case like other chips. */
+.proposal-chip[data-plain] .filter-chip { text-transform: none; }
+
+/* ---- A choice of one from a few (ui/Picker.jsx) ---- */
+.picker { position: relative; display: inline-block; }
+.picker-button { display: inline-flex; align-items: center; gap: .3em; padding: 0; border: 0; border-bottom: 1.5px solid color-mix(in srgb, var(--accent) 45%, transparent); background: none;
+  color: var(--accent); font: inherit; letter-spacing: inherit; text-align: left; transition: border-color .15s; }
+.picker-button:is(:hover, [aria-expanded="true"]) { border-color: var(--accent); }
+.picker-button svg { flex: none; rotate: 90deg; transition: rotate .2s; }
+.picker-button[aria-expanded="true"] svg { rotate: -90deg; }
+.picker-list { position: absolute; top: calc(100% + .5rem); left: -.4rem; z-index: 10; width: max-content; min-width: calc(100% + .8rem); margin: 0; padding: .4rem;
+  border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent); border-radius: 1rem; background: var(--surface); box-shadow: var(--shadow-menu);
+  list-style: none; outline: none; animation: nav-menu-in .2s cubic-bezier(.32, .72, 0, 1); }
+.picker-list li { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; padding: .55rem .65rem; border-radius: .625rem;
+  color: color-mix(in srgb, var(--foreground) 82%, var(--surface)); font: 500 var(--text-lg)/1.3 var(--font-sans); letter-spacing: -.01em; cursor: pointer; }
+.picker-list li span::first-letter { text-transform: uppercase; }
+.picker-list li[data-active] { background: color-mix(in srgb, var(--foreground) 5%, transparent); color: var(--foreground); }
+.picker-list .icon { color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .picker-list { animation: none; } }
+
+/* ---- The pages of a long table (ui/Pages.jsx) ---- */
+.pages { display: flex; align-items: center; gap: .15rem; }
+.pages > * { display: grid; place-items: center; min-width: 2rem; height: 2rem; padding: 0 .35rem; border: 0; border-radius: var(--radius-md); background: none; color: var(--muted); font: 500 var(--text-md)/1 var(--font-sans); font-variant-numeric: tabular-nums; }
+.pages button:hover:not(:disabled) { background: color-mix(in srgb, var(--foreground) 6%, transparent); color: var(--foreground); }
+.pages button[aria-current] { background: var(--foreground); color: var(--background); }
+.pages button[aria-current]:hover { background: var(--foreground); color: var(--background); }
+.pages button:disabled { opacity: .35; cursor: default; }
+
+/* ---- Notices, lists of submissions, commands to run ---- */
+.notice { margin: 0 0 20px; padding: 10px 14px; border: 1px solid color-mix(in oklch, var(--accent) 30%, transparent); border-radius: var(--radius-md); background: color-mix(in oklch, var(--accent) 7%, var(--background)); overflow-wrap: anywhere; }
+/* One entry per hairline-separated row, as on physlib.io's lists. */
+.item-list { max-width: 60rem; margin: 0; padding: 0; border-top: 1px solid var(--border); list-style: none; }
+.item-list > li { padding: 1.1rem 0; border-bottom: 1px solid var(--border); }
+.item-title { margin: 0; font: 550 1.0625rem/1.45 var(--font-sans); letter-spacing: -.012em; }
+.item-title a { color: var(--foreground); text-decoration: none; }
+.item-title a:hover { color: var(--accent); text-decoration: underline; }
+.item-meta { margin: 4px 0 0; font-size: .85rem; }
+.item .prose { margin-top: 10px; }
+.item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.item-actions:empty { display: none; }
+.item-actions .note { flex: 1 1 16rem; min-height: 34px; padding: 4px 10px; border: 1px solid var(--filter-border); border-radius: var(--radius); background: var(--background); color: var(--foreground); font: inherit; }
+.run-writer-steps { display: grid; gap: 8px; margin: 0 0 12px; padding-left: 1.4em; }
+.run-writer-steps li { padding-left: 4px; }
+.run-writer-steps li > code { display: inline-block; max-width: calc(100% - 4.5rem); padding: 6px 10px; border-radius: var(--radius);
+  background: var(--surface-secondary); font-family: var(--mono); font-size: .85rem; overflow-wrap: anywhere; vertical-align: middle; }
+
+/* ---- Dialogs ---- */
+dialog { width: min(540px, calc(100% - 24px)); max-height: calc(100% - 32px); color: var(--foreground); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 22px; overflow: auto; box-shadow: var(--shadow-lg); }
+dialog::backdrop { background: color-mix(in srgb, var(--slate) 50%, transparent); }
+dialog [hidden] { display: none; }
+.dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
+dialog h2 { margin: 0; font: 400 1.5rem/1.2 var(--serif); letter-spacing: -.01em; }
+dialog p { color: var(--muted); font-size: .8125rem; margin: 7px 0; }
+dialog label { display: block; margin-top: 8px; font-size: .8125rem; }
+dialog input:not([type=radio], [type=checkbox]), dialog textarea { display: block; width: 100%; margin-top: 4px; }
+dialog .sign-in-note { margin: 0 auto 0 0; color: var(--muted); font-size: .75rem; line-height: 1.4; text-align: start; }

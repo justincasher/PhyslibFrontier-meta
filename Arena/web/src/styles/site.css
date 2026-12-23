@@ -1,0 +1,140 @@
+/* physlib.io's page width and gutter. */
+.site-frame { width: min(100%, var(--site-max-width)); margin-inline: auto; padding-inline: var(--gutter); }
+.site-nav-type { font-size: .9375rem; font-weight: 400; line-height: 1.25rem; letter-spacing: -.01em; }
+.arena-main { flex: 1 0 auto; }
+/* Shown on every page while the project is experimental. */
+.experimental-banner { position: relative; z-index: 16; background: var(--slate); color: var(--muted); }
+.experimental-banner p { margin-block: 0; padding-block: 7px; font-size: var(--text-sm); line-height: 1.4; text-align: center; }
+.experimental-banner strong { color: var(--warning); font-weight: 500; }
+/* The header is mostly see-through, and takes light text over the dark parts of a page (data-tone, from site/tone.js). */
+.arena-header { position: sticky; top: 0; z-index: 20; border-bottom: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
+  background: var(--header-surface); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); color: var(--foreground); transition: background-color .3s, border-color .3s; }
+.arena-header-inner { display: flex; align-items: center; gap: clamp(8px, 2.2vw, 23px); min-height: var(--header-height); }
+.arena-wordmark {
+  color: var(--foreground);
+  font: 600 1.375rem/1 var(--font-sans);
+  letter-spacing: -.04em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.arena-wordmark-lib {
+  font-family: var(--mono);
+  color: var(--wordmark-accent);
+}
+.arena-wordmark-suffix {
+  margin-inline-start: .5em;
+  color: var(--muted);
+  font: 500 .74em/1 var(--mono);
+  letter-spacing: .075em;
+}
+.arena-header-auth { min-width: 0; }
+.arena-header-auth .button { min-height: 0; padding: .35rem .85rem; border: 1px solid color-mix(in srgb, var(--foreground) 32%, transparent);
+  border-radius: var(--radius-pill); background: none; color: var(--foreground); font-weight: 400; }
+.arena-header-auth .button:hover { opacity: 1; border-color: var(--foreground); }
+.arena-header-auth .arena-profile { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arena-header-auth .arena-profile img { display: inline-block; margin-inline-end: 5px; vertical-align: middle; }
+/* The tabs sit beside the wordmark, as on physlib.io; the account and theme buttons at the right. */
+.arena-header-links { display: flex; align-items: center; gap: .25rem; align-self: stretch; margin-inline: clamp(4px, 1.4vw, 14px) auto; }
+.arena-header-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: .4rem .7rem;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  text-decoration: none;
+  transition: color .25s, background-color .25s;
+}
+.arena-header-links a:hover { color: var(--foreground); }
+.arena-header-links a[aria-current] { color: var(--foreground); }
+/* Header menus, as on physlib.io: a small panel floats under the tab it belongs to. (details/summary,
+   opened by HeaderMenus.jsx.) */
+.nav-menu { position: relative; }
+.nav-menu > summary { display: inline-flex; align-items: center; min-height: 36px; padding: .4rem .7rem; border-radius: var(--radius-pill);
+  color: var(--muted); cursor: pointer; list-style: none; user-select: none; transition: color .15s, background-color .15s; }
+.nav-menu > summary::-webkit-details-marker { display: none; }
+.nav-menu > summary:hover, .nav-menu[open] > summary, .nav-menu.current > summary { color: var(--foreground); }
+.nav-menu[open] > summary { background: color-mix(in srgb, var(--foreground) 8%, transparent); }
+.nav-chevron { margin-left: .3rem; rotate: 90deg; transition: rotate .2s; }
+.nav-menu[open] .nav-chevron { rotate: -90deg; }
+.nav-menu-list { position: absolute; top: calc(100% + .9rem); left: -6px; z-index: 30; display: grid; min-width: 13rem; padding: .4rem;
+  border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent); border-radius: 1rem; background: var(--surface);
+  box-shadow: var(--shadow-menu); transform-origin: 2.5rem 0; animation: nav-menu-in .2s cubic-bezier(.32, .72, 0, 1); }
+@keyframes nav-menu-in { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
+/* Unseen: it fills the space between the tab and its panel, so the pointer can cross without closing it. */
+.nav-menu-list::before { content: ""; position: absolute; right: 0; bottom: 100%; left: 0; height: 1.2rem; }
+.arena-header-links .nav-menu-list a { display: flex; align-items: center; min-height: 0; padding: .5rem .65rem; border-radius: .625rem;
+  color: color-mix(in srgb, var(--foreground) 82%, var(--surface)); font: 500 var(--text-lg)/1.3 var(--font-sans); letter-spacing: -.01em; white-space: nowrap; }
+.arena-header-links .nav-menu-list a:is(:hover, :focus-visible, [aria-current]) { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+.arena-header-links .nav-menu-list a:focus-visible { outline-offset: -2px; }
+/* A menu entry with a short grey line under it saying where it goes ("on Gerrit"). */
+.arena-header-links .nav-menu-list a:has(.nav-sub), .phone-nav-item:has(.nav-sub) { flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; }
+.phone-nav-item:has(.nav-sub) { padding-block: .6rem; font-size: 1.375rem; }
+.nav-title { display: inline-flex; align-items: center; gap: 8px; }
+.nav-sub { color: var(--muted); font-size: var(--text-sm); font-weight: 400; letter-spacing: 0; }
+@media (prefers-reduced-motion: reduce) { .nav-menu-list { animation: none; } }
+
+/* The phone menu: a full-screen list, each menu opening in place, as on physlib.io. */
+.nav-burger { display: none; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; background: none; color: var(--foreground); cursor: pointer; }
+.phone-nav { position: fixed; inset: 0; z-index: 50; overflow-y: auto; background: var(--navy); color: var(--foreground); }
+.phone-nav-head { display: flex; align-items: center; justify-content: space-between; min-height: 62px; }
+.phone-nav-close { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; background: none; color: var(--foreground); cursor: pointer; }
+.phone-nav-body { display: grid; padding-block: 20px 40px; }
+.phone-nav-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 50px; padding: 0;
+  border: 0; background: none; color: var(--foreground); font: 600 1.75rem/1.2 var(--font-sans); letter-spacing: -.02em; text-align: left; text-decoration: none; cursor: pointer; }
+.phone-nav-item[aria-current] { color: var(--accent); }
+.phone-nav-item svg { flex: none; color: var(--muted); }
+.phone-nav-back { justify-self: start; display: grid; place-items: center; width: 36px; height: 36px; margin-left: -8px; padding: 0; border: 0; background: none; color: var(--foreground); cursor: pointer; }
+.phone-nav-label { margin: 8px 0 14px; color: var(--muted); font-size: 1rem; }
+@media (max-width: 640px) {
+  .arena-header-links { display: none; }
+  .arena-header-inner > .arena-wordmark { margin-inline-end: auto; }
+  .nav-burger { display: grid; }
+}
+.arena-theme {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  background: transparent;
+}
+.arena-theme:hover { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 6%, transparent); }
+.arena-theme svg { width: 20px; height: 20px; }
+/* A short page still fills the window, so the footer stays out of sight until the reader scrolls. */
+.arena-main { padding-block: clamp(3rem, 6vw, 4.5rem) clamp(4rem, 8vw, 7rem); min-height: calc(100svh - var(--header-height)); }
+
+/* ---- Footer: physlib.io's ------------------------------------------- */
+/* A square-edged dark band, as on every page of physlib.io (physlib-community/physlib-website,
+   src/styles/site.css, Apache-2.0). */
+.site-foot { background: var(--slate); color: var(--chalk); }
+.site-footer { max-width: var(--site-max-width); margin-inline: auto; padding: clamp(3rem, 6vw, 4.5rem) var(--gutter) 2rem;
+  color: var(--chalk-muted); font-size: .875rem; }
+.site-footer a { color: inherit; text-decoration: none; }
+.site-footer a:hover { color: var(--chalk); }
+.site-footer-map { display: grid; grid-template-columns: 1.6fr repeat(7, 1fr); gap: 2.5rem 1.5rem; }
+.site-footer-wordmark { font: 600 1.375rem/1 var(--font-sans); letter-spacing: -.04em; color: var(--chalk) !important; }
+.site-footer-lib { font-family: var(--mono); color: var(--lib-blue); }
+.site-footer-map p { max-width: 15rem; margin-top: .9rem; }
+.site-footer-map h2 { margin: 0; font: 500 .875rem/1.3 var(--font-sans); color: var(--chalk); }
+.site-footer-map h3 { margin: 0; font: 500 .875rem/1.3 var(--font-sans); color: color-mix(in srgb, var(--chalk) 82%, transparent); }
+.site-footer-map ul { display: grid; gap: .55rem; margin: 1rem 0 0; padding: 0; list-style: none; }
+.site-footer-group { margin-top: 1.1rem; }
+.site-footer-group + .site-footer-group { margin-top: 1.6rem; }
+.site-footer-group ul { margin-top: .5rem; }
+.site-footer-note { margin-top: 3rem; padding-top: 1.5rem; border-top: 1px solid var(--line-dark); }
+.site-footer-note a { text-decoration: underline; text-underline-offset: .2em; }
+@media (max-width: 900px) {
+  .site-footer-map { display: block; columns: 2; column-gap: 2rem; }
+  .site-footer-map > div { break-inside: avoid; padding-bottom: 2.25rem; }
+  .site-footer-map > div:first-child { column-span: all; }
+  .site-footer-map > div:first-child ul { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; }
+  .site-footer-map p { max-width: none; }
+  .site-footer-note { margin-top: .75rem; }
+}
+/* In dark mode the page is slate too, so the footer is a shade darker, with an edge. */
+[data-theme="dark"] .site-foot { border-top: 1px solid var(--line-dark); background: #070d16; }
