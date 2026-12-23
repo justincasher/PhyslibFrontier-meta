@@ -3,7 +3,7 @@
 key (app/ai.py), and keeping a change with the provider that reviewed it first (app/main.py).
 
 Needs the reviewer's packages (app/requirements.txt); skipped without them. The browser's side
-(Arena/public/reviewer-key-encrypt.js) is checked too when Node is installed.
+(Arena/web/src/keys/reviewer-key-encrypt.js) is checked too when Node is installed.
 
 Run from the repository root: python3 -m unittest discover -s Reviewer/tests
 """
@@ -91,7 +91,7 @@ class KeyProcess(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "needs Node, to run the browser's encryption")
     def test_the_browsers_encryption_decrypts_here(self):
-        script = (f"import {{ encryptKey }} from {json.dumps(str(ROOT / 'Arena/public/reviewer-key-encrypt.js'))};\n"
+        script = (f"import {{ encryptKey }} from {json.dumps(str(ROOT / 'Arena/web/src/keys/reviewer-key-encrypt.js'))};\n"
                   f"console.log(await encryptKey({json.dumps(self.public)}, {json.dumps(API_KEY)}, "
                   f"{{ id: {json.dumps(KEY_ID)}, owner: 'Alice', scope: 'anyone', provider: 'openai' }}));")
         result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)

@@ -7,7 +7,7 @@ set -eu
 : "${ARENA_PUBLIC_ORIGIN:?ARENA_PUBLIC_ORIGIN is not set}"
 : "${CORE_URL:?CORE_URL is not set}"
 set -- python -u /app/backend/server.py --host 0.0.0.0 --port 8876 \
-  --data-dir /data --frontend-dir /app/public --reviewer-dir /meta/Reviewer \
+  --data-dir /data --frontend-dir /app/web/dist --reviewer-dir /meta/Reviewer \
   --public-origin "$ARENA_PUBLIC_ORIGIN" \
   --core-url "$CORE_URL" --core-api-url "${CORE_API_URL:-$CORE_URL}" \
   --maintainers "${ARENA_MAINTAINERS:-}"

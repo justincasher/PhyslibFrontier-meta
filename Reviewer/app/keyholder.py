@@ -11,7 +11,7 @@ ciphertext, what to do, and what that needs. This process:
    none of it can be written to swap (mlockall). For a reviewer key it refuses to go on if any of
    these fails, and the reviewer turns reviewer keys off (and waits) until that is fixed;
 2. reads this server's private key, decrypts the one key it was given (keys are encrypted in the
-   browser: Arena/public/reviewer-key-encrypt.js has the format), and checks it still works with a
+   browser: Arena/web/src/keys/reviewer-key-encrypt.js has the format), and checks it still works with a
    free call (counting tokens) to its provider, Anthropic or OpenAI (ai.py);
 3. makes the calls, and writes only their results to stdout: scores, points, the security verdict.
 

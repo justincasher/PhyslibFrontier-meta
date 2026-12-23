@@ -39,18 +39,6 @@ from votes import Votes
 
 ROOT = Path(__file__).resolve().parent.parent
 REQUEST_LIMIT = 32_768
-STATIC_FILES = {
-    "/": "index.html",
-    "/index.html": "index.html",
-    "/app.js": "app.js",
-    "/landing-ripple.js": "landing-ripple.js",
-    "/reviewer-key-encrypt.js": "reviewer-key-encrypt.js",   # encrypts a reviewer key in the browser
-    "/styles.css": "styles.css",
-    "/physlib-theme.css": "physlib-theme.css",
-    "/physlib-navbar.js": "physlib-navbar.js",
-    "/fonts/geist-latin.woff2": "fonts/geist-latin.woff2",
-    "/fonts/geist-mono-latin.woff2": "fonts/geist-mono-latin.woff2",
-}
 MODERATED_FILE_LIMIT = 20_000      # as the reviewers allow for a file from the Arena
 LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
 
@@ -74,11 +62,10 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
     signing_in = auth is not None or dev_login is not None
     # Third-party libraries kept in the repository (KaTeX, for the maths in questions and papers),
     # served from the Arena itself so the page loads no scripts from elsewhere.
-    static_files = dict(STATIC_FILES)
-    for file in sorted((frontend / "vendor").rglob("*")):
-        if file.is_file() and not file.is_symlink():
-            relative = file.relative_to(frontend).as_posix()
-            static_files[f"/{relative}"] = relative
+    # Only the files the website's build made (Arena/web/dist), as they were when the server started.
+    static_files = {f"/{file.relative_to(frontend).as_posix()}": file for file in sorted(frontend.rglob("*"))
+                    if file.is_file() and not file.is_symlink()}
+    static_files["/"] = frontend / "index.html"
     activity = Activity(core.public_url, core.api_url, core.project, reviewer_dir=reviewer_dir)
     reviewing = Reviewing(reviewer_dir, data_dir)
     # The behaviour files sit next to the Reviewer folder in the checkout (and in the container).
@@ -161,7 +148,7 @@ def make_handler(*, frontend: Path, submissions: Submissions, votes: Votes, core
             if path == "/healthz":
                 return self.json(HTTPStatus.OK, {"ok": True})
             if path in static_files:
-                file = frontend / static_files[path]
+                file = static_files[path]
                 kind = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
                 if kind.startswith("text/") or kind.endswith("javascript"):
                     kind += "; charset=utf-8"
@@ -472,7 +459,8 @@ def main():
     parser.add_argument("--host", default="127.0.0.1",
                         help="Address to listen on. Only use 0.0.0.0 inside a container behind a proxy.")
     parser.add_argument("--port", type=int, default=8876)
-    parser.add_argument("--frontend-dir", type=Path, default=ROOT / "public")
+    parser.add_argument("--frontend-dir", type=Path, default=ROOT / "web" / "dist",
+                        help="The built website: what `pnpm build` makes in Arena/web.")
     parser.add_argument("--reviewer-dir", type=Path, default=None,
                         help="The PhyslibFrontier-meta Reviewer folder, shown on the Review process page.")
     parser.add_argument("--behaviour-dir", type=Path, default=None,
@@ -506,7 +494,7 @@ def main():
             and not (args.github_client_id_file and args.github_client_secret_file)):
         parser.error("Give --public-read-only, or GitHub sign-in (--github-client-id-file and --github-client-secret-file).")
     if not (args.frontend_dir / "index.html").is_file():
-        parser.error("--frontend-dir must point to the Arena's public/ folder.")
+        parser.error(f"The website isn't built in {args.frontend_dir}. In Arena/web, run: pnpm install && pnpm build")
 
     args.data_dir.mkdir(parents=True, exist_ok=True)
     auth = None

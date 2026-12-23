@@ -5,7 +5,7 @@
 // Core/setup/configure.py installs this file into Gerrit's plugins folder,
 // and the fonts in theme/fonts into Gerrit's static folder, where Gerrit
 // serves them at /static/physlib/. The colours and fonts follow the Physlib
-// website (Arena/public/physlib-theme.css), so the Core and the Arena look
+// website (Arena/web/src/styles/tokens.css), so the Core and the Arena look
 // like one site.
 
 const BANNER_TEXT = 'PhyslibFrontier is an early-stage experiment. Features may change or break without notice.';

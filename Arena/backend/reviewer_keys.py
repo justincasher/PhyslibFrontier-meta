@@ -3,7 +3,7 @@ ciphertext only.
 
 Someone signed in adds an API key on their Profile page, says whose it is (Anthropic or OpenAI), and
 chooses what it reviews (only their own changes, or anyone's) and how many reviews a day at most. Their browser encrypts it to every reviewer
-server's public encryption key (public/reviewer-key-encrypt.js), so the Arena never sees the key and
+server's public encryption key (web/src/keys/reviewer-key-encrypt.js), so the Arena never sees the key and
 can't decrypt what it stores. They can pause it, change its daily limit, or delete it at any time,
 and see what it has done: its state, its reviews today and in all, and the changes it reviewed. They
 choose whether the reviews it does name them (`named`): the reviewer then ends each review it did

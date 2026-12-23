@@ -2,7 +2,7 @@
 
 Someone signed in on the Arena adds an API key and chooses what it reviews: only their own changes,
 or anyone's; how many reviews a day at most; and they can pause or delete it at any time. Their
-browser encrypts the key to this server's public encryption key (Arena/public/reviewer-key-encrypt.js:
+browser encrypts the key to this server's public encryption key (Arena/web/src/keys/reviewer-key-encrypt.js:
 X25519 + ML-KEM-768, then AES-256-GCM, bound to the key's id, owner, scope and provider), so the
 Arena stores only ciphertext it can't read.
 

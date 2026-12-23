@@ -19,7 +19,7 @@ jobs:
         run: python3 -m unittest discover -s Core/tests -v
       - name: Reviewer tests, its behaviour (Behaviour/Reviewer.feature) among them
         # With the reviewer's packages, so the reviewer-key tests run too: decrypting what the
-        # browser's encryption (Arena/public/reviewer-key-encrypt.js, run in Node) makes.
+        # browser's encryption (Arena/web/src/keys/reviewer-key-encrypt.js, run in Node) makes.
         run: |
           python3 -m venv /tmp/reviewer-venv
           /tmp/reviewer-venv/bin/pip install --quiet -r Reviewer/app/requirements.txt
@@ -31,6 +31,13 @@ jobs:
           cd Writer && /tmp/writer-venv/bin/python -m unittest discover -s tests -v
       - name: Arena unit tests (reviewer keys, accounts, the How it behaves page)
         run: python3 -m unittest discover -s Arena/backend/tests
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Arena website (Arena/web): unit tests and build
+        run: |
+          npm install --global pnpm@9.15.9
+          cd Arena/web && pnpm install --frozen-lockfile && pnpm test:unit && pnpm build
       - name: Shared files are identical in every part's server folder
         run: |
           for copy in Arena/server/lib/common.sh Arena/server/update Arena/server/compose.ports.yaml \
