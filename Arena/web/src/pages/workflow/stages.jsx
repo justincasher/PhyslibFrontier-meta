@@ -2,7 +2,6 @@
 import { changeGoal, kindLabel, reviewStage, sentBackReason } from "../../lib/changes.js";
 import { duration } from "../../lib/format.js";
 import { useSticky } from "../../lib/useSticky.js";
-import Icon from "../../ui/Icon.jsx";
 import Picker from "../../ui/Picker.jsx";
 import When from "../../ui/When.jsx";
 import { ORDERS, choose } from "./board.js";
@@ -17,6 +16,7 @@ const KINDS = [
   ["task", "General tasks", "Keep the whole library in good shape: clean-ups, attribution, and newer versions of Physlib, Mathlib and Lean."],
   ["finished", "Finished", "A change marking the goal finished passed review, so writers no longer work on it."],
 ];
+const NO_MATCH = "Nothing here matches.";
 const byNumber = (change) => change.number;
 
 const waitingColumns = (votes, onVoted) => [
@@ -28,29 +28,23 @@ const waitingColumns = (votes, onVoted) => [
   { head: "Work on this", name: "action", hidden: true, cell: (row, state) => row.command && <WorkButton row={row} {...state} /> },
 ];
 
-// Goals and tasks waiting for work, narrowed by kind and by a search. Finished goals are here too, on asking.
-export function Waiting({ work, votes, onVoted }) {
+// Goals and tasks waiting for work, narrowed by kind. Finished goals are here too, on asking.
+export function Waiting({ work, query, votes, onVoted }) {
   const [kind, setKind] = useSticky("waiting.kind", "");
-  const [query, setQuery] = useSticky("waiting.query", "");
   const [order, setOrder] = useSticky("waiting.order", "active");
-  const id = `waiting|${kind}|${query}|${order}`;
   const tools = (
     <>
       <div className="work-filter" role="group" aria-label="Show only">
         {KINDS.map(([value, label]) => <button key={value} type="button" className="filter-chip" aria-pressed={kind === value} onClick={() => setKind(value)}>{label}</button>)}
       </div>
-      <form className="progress-search" role="search" aria-label="Search the goals and tasks waiting for work" onSubmit={(event) => event.preventDefault()}>
-        <Icon name="search" />
-        <input type="search" maxLength={200} placeholder="Search" aria-label="Search goals and tasks" value={query} onChange={(event) => setQuery(event.target.value)} />
-      </form>
       <Picker label="Order" options={ORDERS} value={order} onChange={setOrder} />
     </>
   );
   return (
     <StageTable id={`waiting|${kind}|${query}|${order}`} label="Waiting for work" columns={waitingColumns(votes, onVoted)} rowKey={(row) => row.key}
-      rows={work && choose(kind === "finished" ? work.finished : work.waiting, kind === "finished" ? "" : kind, query, order)}
+      rows={work && choose(kind === "finished" ? work.finished : work.waiting, kind === "finished" ? "" : kind, order)}
       details={(row) => <WorkCommand command={row.command} />} tools={tools} note={KINDS.find(([value]) => value === kind)[2]}
-      empty={kind === "finished" && !work?.finished.length ? "No goal is finished yet." : "Nothing here matches."} />
+      empty={kind === "finished" && !query ? "No goal is finished yet." : NO_MATCH} />
   );
 }
 
@@ -68,27 +62,37 @@ function changeColumns(titles, about) {
   ];
 }
 
+// What a change went through so far, folded away under its row.
+const LOG = { head: "Its log", name: "action", hidden: true, cell: (change, { open, toggle }) => (
+  <button type="button" className="text-button work-on-button" aria-expanded={open} aria-label={`Log of change ${change.number}`} onClick={toggle}>Log</button>) };
+const log = (change) => <ChangeLog change={change} />;
+
 const Status = ({ children }) => <span className="stage-status">{children}</span>;
 
-export function Working({ work }) {
+export function Working({ work, query }) {
+  const uploaded = (change) => change.events.some((event) => event.kind === "upload");
   const revising = (change) => change.status === "sent_back";
   const columns = [
-    ...changeColumns(work?.titles, (change) => revising(change) && sentBackReason(change)),
+    // Once something is uploaded, the change has code to look at on the Core.
+    ...changeColumns(work?.titles, (change, titled) => (
+      <>{titled && uploaded(change) && <ChangeLink change={change} />}{revising(change) && ` ${sentBackReason(change)}`}</>)),
     { head: "Now", name: "now", cell: (change) => <Status>{revising(change) ? "Revising after review" : "Writing"}</Status> },
     { head: "For", name: "time", cell: (change) => duration(revising(change) ? change.updated : change.created) },
+    LOG,
   ];
   return (
-    <StageTable id="working" label="Being worked on" columns={columns} rows={work?.working} rowKey={byNumber}
+    <StageTable id={`working|${query}`} details={log} label="Being worked on" columns={columns} rows={work?.working} rowKey={byNumber}
       tools={<p className="stage-about">Changes that writers are writing, or revising after review.</p>}
-      empty="No writer is working right now. When one starts on a goal, it shows here." />
+      empty={query ? NO_MATCH : "No writer is working right now. When one starts on a goal, it shows here."} />
   );
 }
 
-export function Reviewing({ work }) {
+export function Reviewing({ work, query }) {
   const columns = [
     ...changeColumns(work?.titles, (change, titled) => titled && <ChangeLink change={change} />),
     { head: "Now", name: "now", cell: (change) => <Status>{reviewStage(change).words}</Status> },
     { head: "For", name: "time", cell: (change) => duration(reviewStage(change).since) },
+    LOG,
   ];
   const about = (
     <p className="stage-about">
@@ -97,11 +101,11 @@ export function Reviewing({ work }) {
     </p>
   );
   return (
-    <StageTable id="review" label="Under review" columns={columns} rows={work?.review} rowKey={byNumber} tools={about} empty="Nothing is being reviewed right now." />
+    <StageTable id={`review|${query}`} details={log} label="Under review" columns={columns} rows={work?.review} rowKey={byNumber} tools={about} empty={query ? NO_MATCH : "Nothing is being reviewed right now."} />
   );
 }
 
-export function Merged({ work }) {
+export function Merged({ work, query }) {
   const goalOf = (change) => {
     const goal = changeGoal(change);
     return work.titles[goal] ? <a href={`#${goal}`} title={work.titles[goal]}>{work.titles[goal]}</a> : kindLabel(change);
@@ -111,12 +115,11 @@ export function Merged({ work }) {
     { head: "Goal", name: "goal", cell: goalOf },
     { head: "Writer", name: "writer", cell: (change) => change.author || "someone" },
     { head: "Merged", name: "time", cell: (change) => <When at={change.updated} /> },
-    { head: "Its log", name: "action", hidden: true, cell: (change, { open, toggle }) => (
-      <button type="button" className="text-button work-on-button" aria-expanded={open} aria-label={`Log of change ${change.number}`} onClick={toggle}>Log</button>) },
+    LOG,
   ];
   return (
-    <StageTable id="merged" label="Merged this week" columns={columns} rows={work?.merged} rowKey={byNumber}
+    <StageTable id={`merged|${query}`} label="Merged this week" columns={columns} rows={work?.merged} rowKey={byNumber}
       tools={<p className="stage-about">What went into the library in the last 7 days, newest first.</p>}
-      details={(change) => <ChangeLog change={change} />} empty="Nothing merged in the last 7 days." />
+      details={log} empty={query ? NO_MATCH : "Nothing merged in the last 7 days."} />
   );
 }

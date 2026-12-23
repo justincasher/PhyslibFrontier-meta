@@ -1,27 +1,19 @@
 import { useMemo } from "react";
-import { api } from "../../lib/api.js";
 import { useArena } from "../../lib/arena.jsx";
 import { useLoad } from "../../lib/useLoad.js";
 import { useSticky } from "../../lib/useSticky.js";
 import When from "../../ui/When.jsx";
-import { sortWork, writersAtWork } from "./board.js";
+import SearchBox from "../../ui/SearchBox.jsx";
+import { searchWork, sortWork, writersAtWork } from "./board.js";
+import { loadWork } from "./loadWork.js";
 import { Merged, Reviewing, Waiting, Working } from "./stages.jsx";
 
 const REFRESH = 30_000;
 const STAGES = [["waiting", "Waiting for work", Waiting], ["working", "Being worked on", Working],
                 ["review", "Under review", Reviewing], ["merged", "Merged this week", Merged]];
 
-async function loadWork() {
-  const [activity, questions, directions, papers, votes] = await Promise.all(
-    ["activity", "questions", "directions", "papers", "votes"].map((name) => api(`/api/${name}`)));
-  return {
-    activity, votes, questions: questions.questions, directions: directions.directions, papers: papers.papers,
-    error: questions.error || directions.error || papers.error || activity.error,
-  };
-}
-
 // The title with what to do here beside it, and how things stand in one line.
-function Heading({ work, maintainer }) {
+function Heading({ work, children }) {
   return (
     <header className="workflow-head">
       <h1 id="progress-title" className="page-title-editorial">Workflow</h1>
@@ -31,8 +23,8 @@ function Heading({ work, maintainer }) {
       <p className="workflow-actions">
         <a className="button primary" href="#submit">Propose a goal</a>
         <a className="button button--secondary" href="#writer">Run a writer</a>
-        {maintainer && <a className="button button--secondary" href="#review">Approve proposals</a>}
       </p>
+      {children}
     </header>
   );
 }
@@ -42,12 +34,14 @@ export default function WorkflowPage() {
   const { state } = useArena();
   const maintainer = Boolean(state.user?.maintainer);
   const { data, reload } = useLoad("workflow", loadWork, { every: REFRESH });
-  const work = useMemo(() => data && sortWork(data, maintainer), [data, maintainer]);
+  const [query, setQuery] = useSticky("workflow.query", "");
+  const all = useMemo(() => data && sortWork(data, maintainer), [data, maintainer]);
+  const work = useMemo(() => all && searchWork(all, query), [all, query]);
   const [chosen, setChosen] = useSticky("workflow.stage", "waiting");
   const Stage = STAGES.find(([name]) => name === chosen)[2];
   return (
     <section data-view="workflow" className="progress" aria-labelledby="progress-title">
-      <Heading work={work} maintainer={maintainer} />
+      <Heading work={all}><SearchBox label="Search goals, tasks and changes" value={query} onChange={setQuery} /></Heading>
       {data?.error && <p className="notice">{data.error}</p>}
       <div className="stages" role="group" aria-label="Stage">
         {STAGES.map(([name, label]) => (
@@ -56,7 +50,7 @@ export default function WorkflowPage() {
           </button>
         ))}
       </div>
-      <div className={`stage stage-${chosen}`}><Stage work={work} votes={data?.votes} onVoted={reload} /></div>
+      <div className={`stage stage-${chosen}`}><Stage work={work} query={query} votes={data?.votes} onVoted={reload} /></div>
     </section>
   );
 }

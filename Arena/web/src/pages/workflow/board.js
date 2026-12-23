@@ -28,8 +28,8 @@ function describeGoals({ directions, questions, papers }) {
   ];
 }
 
-// The goals, each with its changes over the last 30 days: whether one is in flight, and what merged.
-function goalsWithWork(data) {
+// Every goal, each with its changes over the last 30 days: whether one is in flight, and what merged.
+export function goalsWithWork(data) {
   const byGoal = Map.groupBy(data.activity.changes.filter((change) => !isHousekeeping(change)), changeGoal);
   return describeGoals(data).map((goal) => {
     const item = `${goal.kind}/${goal.entry.id}`;
@@ -37,7 +37,8 @@ function goalsWithWork(data) {
     return {
       kind: goal.kind, entry: goal.entry, item, title: goal.entry.title,
       status: goalStatus(goal, changes),
-      live: changes.some((change) => LIVE.has(change.status)),
+      live: changes.find((change) => LIVE.has(change.status)),
+      text: goal.text,
       merged: changes.filter((change) => change.status === "merged").sort(newestFirst),
       latest: Math.max(0, ...changes.map((change) => change.updated)),
       search: [goal.entry.title, goal.byline, goal.text, ...changes.map((change) => `${change.subject} ${change.author || ""}`)].join(" ").toLowerCase(),
@@ -57,7 +58,7 @@ function proposals({ changes, submissions }, maintainer) {
   }));
   const held = submissions.filter((submission) => submission.status === "pending").map((submission) => ({
     merged: [], key: submission.id, kind: submission.kind, tag: `Proposed ${(KIND_WORDS[submission.kind] || "goal").toLowerCase()}`,
-    title: submission.title || `from @${submission.author}`, href: maintainer ? "#review" : undefined,
+    title: submission.title || `from @${submission.author}`, href: maintainer ? "#maintainer" : undefined,
     detail: `by @${submission.author} · waiting for a maintainer · ${ago(submission.created_at)}`,
     search: `${submission.title || ""} ${submission.author}`.toLowerCase(),
   }));
@@ -119,10 +120,24 @@ export const ORDERS = [
   { name: "title", label: "A to Z", compare: (a, b) => a.title.localeCompare(b.title) },
 ];
 
-// The rows of one kind (or any, for "") that have every word searched for, in the order asked for.
-export function choose(rows, kind, query, order = "active") {
+// Whether a text (in lower case) has every word searched for.
+export function matcher(query) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return rows.filter((row) => (!kind || row.kind === kind) && words.every((word) => row.search.includes(word)))
+  return (text) => words.every((word) => text.includes(word));
+}
+
+// The work that matches a search, in every stage.
+export function searchWork(work, query) {
+  const matches = matcher(query);
+  const rows = (list) => list.filter((row) => matches(row.search));
+  const changes = (list) => list.filter((change) => matches(
+    [change.number, change.subject, change.author, work.titles[changeGoal(change)]].join(" ").toLowerCase()));
+  return { ...work, waiting: rows(work.waiting), finished: rows(work.finished), working: changes(work.working), review: changes(work.review), merged: changes(work.merged) };
+}
+
+// The rows of one kind (or any, for ""), in the order asked for.
+export function choose(rows, kind, order = "active") {
+  return rows.filter((row) => !kind || row.kind === kind)
     .sort(ORDERS.find(({ name }) => name === order).compare);
 }
 

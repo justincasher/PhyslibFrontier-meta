@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { reviewStage, sentBackReason } from "../../lib/changes.js";
-import { choose, sortWork, writersAtWork } from "./board.js";
+import { choose, searchWork, sortWork, writersAtWork } from "./board.js";
 
 const NOW = Math.floor(Date.now() / 1000);
 const change = (number, status, extra = {}) => ({
@@ -31,17 +31,24 @@ test("every goal and change is in its stage", () => {
   assert.equal(work.waiting.find((item) => item.key === "bump").merged.length, 2);
 });
 
-test("only maintainers get a link to the holding area", () => {
+test("only maintainers get a link to where proposals are decided", () => {
   const held = (maintainer) => sortWork(data, maintainer).waiting.at(-1).href;
-  assert.deepEqual([held(false), held(true)], [undefined, "#review"]);
+  assert.deepEqual([held(false), held(true)], [undefined, "#maintainer"]);
 });
 
-test("searching needs every word, and the kind; and the order asked for", () => {
+test("searching needs every word, in every stage", () => {
+  const work = sortWork(data, false);
+  assert.deepEqual(searchWork(work, "QUESTION b text").waiting.map((item) => item.key), ["question/b"]);
+  const { waiting, working, review, merged } = searchWork(work, "question held ada");   // by its goal's title, and its writer
+  assert.deepEqual([waiting, working, review, merged].map((list) => list.length), [0, 1, 0, 0]);
+  assert.equal(searchWork(work, "").merged.length, 1);
+});
+
+test("the kind, and the order asked for", () => {
   const { waiting } = sortWork(data, false);
-  assert.deepEqual(choose(waiting, "question", "QUESTION b").map((item) => item.key), ["question/b"]);
-  assert.equal(choose(waiting, "task", "").length, 3);
-  assert.deepEqual(choose(waiting, "task", "", "title").map((item) => item.key), ["attribution", "clean-up", "bump"]);
-  assert.equal(choose(waiting, "", "", "votes")[0].key, "question/b");
+  assert.equal(choose(waiting, "task").length, 3);
+  assert.deepEqual(choose(waiting, "task", "title").map((item) => item.key), ["attribution", "clean-up", "bump"]);
+  assert.equal(choose(waiting, "", "votes")[0].key, "question/b");
 });
 
 test("who is working, in words", () => {
