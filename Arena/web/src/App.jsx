@@ -4,8 +4,9 @@ import ProposePage from "./pages/about/ProposePage.jsx";
 import WriterPage from "./pages/about/WriterPage.jsx";
 import BehaviourPage from "./pages/behaviour/BehaviourPage.jsx";
 import EntryPage from "./pages/entry/EntryPage.jsx";
-import HoldingPage from "./pages/holding/HoldingPage.jsx";
+import GoalsPage from "./pages/goals/GoalsPage.jsx";
 import HomePage from "./pages/home/HomePage.jsx";
+import MaintainerPage from "./pages/maintainer/MaintainerPage.jsx";
 import ModeratePage from "./pages/moderate/ModeratePage.jsx";
 import ProfilePage from "./pages/profile/ProfilePage.jsx";
 import HandbooksPage from "./pages/reviewing/HandbooksPage.jsx";
@@ -19,6 +20,7 @@ import SignInDialog from "./site/SignInDialog.jsx";
 
 const PAGES = {
   home: HomePage,
+  goals: GoalsPage,
   workflow: WorkflowPage,
   entry: EntryPage,
   about: AboutPage,
@@ -29,7 +31,7 @@ const PAGES = {
   technical: TechnicalPage,
   behaviour: BehaviourPage,
   mine: ProfilePage,
-  review: HoldingPage,
+  maintainer: MaintainerPage,
   moderate: ModeratePage,
 };
 

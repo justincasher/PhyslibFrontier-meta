@@ -41,7 +41,7 @@ export default function Header() {
           <HeaderMenus nav={nav} menus={menus} />
           <Account />
           <ThemeToggle />
-          <button className="nav-burger" type="button" ref={burger} aria-label="Open the menu" aria-expanded={phone}
+          <button className={`nav-burger${nav.some((item) => item.count) ? " has-waiting" : ""}`} type="button" ref={burger} aria-label="Open the menu" aria-expanded={phone}
             aria-controls="phone-nav" onClick={() => setPhone(true)}><LineIcon name="menu" size={22} /></button>
         </div>
       </header>

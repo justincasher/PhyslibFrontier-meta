@@ -3,10 +3,11 @@ import { useArena } from "../lib/arena.jsx";
 import { LineIcon } from "../ui/Icon.jsx";
 import NavLink from "./NavLink.jsx";
 
+const REST = 110;
 const hasPointer = () => window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 
 // Which menu is open, by its label. Pointing at a tab, or clicking it, opens its links in a panel
-// under it. Escape, a click elsewhere, leaving the tab and its panel, or changing page closes it.
+// under it; the pointer has to rest on it for a moment, so one passing by opens nothing. Escape, a click elsewhere, leaving the tab and its panel, or changing page closes it.
 export function useMenus(header) {
   const { route } = useArena();
   const [open, setOpen] = useState(null);
@@ -31,10 +32,18 @@ export function useMenus(header) {
     setOpen,
     point: (label) => {
       clearTimeout(timer.current);
-      if (hasPointer()) setOpen(label);
+      if (hasPointer()) timer.current = setTimeout(() => setOpen(label), REST);
     },
-    // With a mouse, the tab opened on pointing at it, so a click keeps it open.
-    press: (label) => setOpen((now) => (now === label && !hasPointer() ? null : label)),
+    // With a mouse, the tab opens on pointing at it, so a click goes to the menu's own page, if it has one,
+    // and otherwise keeps it open. A touch or the keyboard opens and closes it.
+    press: (item, byMouse) => {
+      clearTimeout(timer.current);
+      if (byMouse && item.href) {
+        setOpen(null);
+        if (window.location.hash === item.href) window.scrollTo(0, 0);
+        window.location.hash = item.href;
+      } else setOpen((now) => (now === item.label && !byMouse ? null : item.label));
+    },
     leave: () => { if (hasPointer()) timer.current = setTimeout(() => setOpen(null), 180); },
     stay: () => clearTimeout(timer.current),
   };
@@ -46,7 +55,7 @@ function Menu({ item, menus }) {
   const current = item.also === route.area || item.links.some((link) => link.href === `#${route.area}`);
   const onPress = (event) => {
     event.preventDefault();   // the state says whether it is open, not the browser
-    menus.press(item.label);
+    menus.press(item, hasPointer() && event.detail > 0);
   };
   return (
     <details className={`nav-menu${current ? " current" : ""}`} open={open} onMouseLeave={menus.leave}>

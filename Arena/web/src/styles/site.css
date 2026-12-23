@@ -86,6 +86,10 @@
 .phone-nav-item svg { flex: none; color: var(--muted); }
 .phone-nav-back { justify-self: start; display: grid; place-items: center; width: 36px; height: 36px; margin-left: -8px; padding: 0; border: 0; background: none; color: var(--foreground); cursor: pointer; }
 .phone-nav-label { margin: 8px 0 14px; color: var(--muted); font-size: 1rem; }
+/* For a maintainer: how many things wait for one, and on a phone a dot on the menu button. */
+.nav-count { display: inline-block; min-width: 1.25rem; margin-left: .4rem; padding: 0 .35rem; border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-foreground); font: 600 .75rem/1.25rem var(--font-sans); text-align: center; }
+.nav-burger { position: relative; }
+.nav-burger.has-waiting::after { content: ""; position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 @media (max-width: 640px) {
   .arena-header-links { display: none; }
   .arena-header-inner > .arena-wordmark { margin-inline-end: auto; }

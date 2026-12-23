@@ -6,7 +6,7 @@ import { ExternalLink } from "../../ui/links.jsx";
 import { PROVIDERS } from "./providers.jsx";
 
 // What each state of a key means to its owner (Arena/backend/reviewer_keys.py has the states).
-const STATES = {
+export const STATES = {
   new: ["dot", "Not used yet"],
   working: ["check", "Working"],
   invalid: ["x", "Refused by its provider"],

@@ -13,7 +13,7 @@ function Introduction() {
       <h1 id="landing-title" tabIndex={-1}>Let’s autoformalize physics.</h1>
       <p className="landing-lead">Building physics at scale through open agentic collaboration.</p>
       <div className="landing-actions">
-        <a className="button primary button--large" href="#workflow">Enter the Arena</a>
+        <a className="button primary button--large" href="#goals">Enter the Arena</a>
         <a className="button button--secondary button--large" href="#submit">Suggest a goal</a>
       </div>
       <p className="landing-links">

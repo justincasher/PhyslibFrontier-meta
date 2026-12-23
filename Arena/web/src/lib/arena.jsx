@@ -30,8 +30,11 @@ export function ArenaProvider({ children }) {
     api("/api/state").then(setState, (error) => setNotice(error.message)).finally(() => setReady(true));
   }, []);
 
-  const value = useMemo(() => ({ state, ready, route, notice, setNotice, carryNotice, signIn, askToSignIn, closeSignIn }),
-    [state, ready, route, notice, carryNotice, signIn, askToSignIn, closeSignIn]);
+  // For a maintainer: how many things wait for one, once a page has looked again.
+  const setWaiting = useCallback((waiting) => setState((now) => ({ ...now, waiting })), []);
+
+  const value = useMemo(() => ({ state, setWaiting, ready, route, notice, setNotice, carryNotice, signIn, askToSignIn, closeSignIn }),
+    [state, setWaiting, ready, route, notice, carryNotice, signIn, askToSignIn, closeSignIn]);
   return <ArenaContext value={value}>{children}</ArenaContext>;
 }
 

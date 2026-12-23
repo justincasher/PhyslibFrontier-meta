@@ -1,5 +1,5 @@
 import { useCoreLinks } from "../../lib/arena.jsx";
-import { DISCUSSION } from "../../site/links.js";
+import { DISCUSSION, META } from "../../site/links.js";
 import { ExternalLink } from "../../ui/links.jsx";
 import Guide, { Section, Steps } from "./Guide.jsx";
 
@@ -40,7 +40,7 @@ export default function AboutPage() {
       <Steps steps={STEPS} label="How a goal becomes part of the library" />
       <Team />
       <Section title="Where the code is" id="about-code">
-        <p>The library lives on the <ExternalLink href={core}>Core server</ExternalLink>, where every change and its review can be followed. A read-only copy is kept on <ExternalLink href={mirror}>GitHub</ExternalLink>, updated after every merge.</p>
+        <p>The library lives on the <ExternalLink href={core}>Core server</ExternalLink>, where every change and its review can be followed. A read-only copy is kept on <ExternalLink href={mirror}>GitHub</ExternalLink>, updated after every merge. The Arena, the writer and the reviewer are in <ExternalLink href={META}>PhyslibFrontier-meta</ExternalLink>.</p>
       </Section>
     </Guide>
   );

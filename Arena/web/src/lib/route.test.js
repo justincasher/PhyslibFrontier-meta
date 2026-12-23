@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseRoute } from "./route.js";
+import { parseRoute, withOrigin } from "./route.js";
 
 const at = (hash) => { const { page, area, argument } = parseRoute(hash); return [page, area, argument]; };
 
@@ -15,7 +15,16 @@ test("addresses", () => {
 });
 
 test("addresses from before the Workflow page still open it", () => {
-  for (const old of ["goals", "activity", "board", "progress", "directions", "papers"]) assert.equal(at(`#${old}`)[0], "workflow", old);
+  for (const old of ["activity", "board", "progress", "directions", "papers"]) assert.equal(at(`#${old}`)[0], "workflow", old);
+});
+
+test("a goal and the form to propose one belong to the list the reader came from", () => {
+  const from = (origin, hash) => { const { page, area } = withOrigin(parseRoute(hash), origin); return [page, area]; };
+  assert.deepEqual(from("goals", "#question/a"), ["entry", "goals"]);
+  assert.deepEqual(from("goals", "#submit"), ["goals", "goals"]);
+  assert.deepEqual(from(undefined, "#submit"), ["workflow", "workflow"]);
+  assert.equal(withOrigin(parseRoute("#workflow"), "goals").origin, "workflow");
+  assert.equal(at("#review")[0], "maintainer");
 });
 
 test("anything else is the home page", () => {

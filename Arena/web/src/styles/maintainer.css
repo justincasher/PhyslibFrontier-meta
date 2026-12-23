@@ -1,0 +1,17 @@
+/* ---- The Maintainer page, and being a trusted reviewer (Profile) ---- */
+.section-count { margin-left: .5rem; color: var(--muted); }
+.section-note { max-width: 46rem; margin: 0 0 1rem; line-height: 1.55; }
+.data-table { overflow-x: auto; border-block: 1px solid var(--border); }
+.data-table table { width: 100%; border-collapse: collapse; font-size: var(--text-md); }
+.data-table :is(th, td) { padding: .6rem 1.25rem .6rem 0; text-align: left; white-space: nowrap; }
+.data-table th { color: var(--muted); font-size: var(--text-sm); font-weight: 500; }
+.data-table td { border-top: 1px solid var(--border); }
+.people-roles { display: inline-flex; gap: .3rem; }
+.role-chip { padding: .1rem .5rem; border: 1px solid var(--border); border-radius: var(--radius); font-size: .75rem; }
+.role-maintainer { border-color: var(--accent); color: var(--accent); }
+.role-online { border-color: transparent; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.role-missing { border-color: var(--status-vermilion); color: var(--status-vermilion); }
+.key-state-cell.key-working { color: var(--status-teal); }
+.key-state-cell:is(.key-invalid, .key-unreadable) { color: var(--status-vermilion); }
+.button.button--small { min-height: 28px; padding: .2rem .65rem; font-size: .8125rem; }
+.trusted-reviewer > p { max-width: 68ch; margin: 0 0 12px; line-height: 1.55; }

@@ -5,9 +5,11 @@
 @import "./markdown.css";
 @import "./home.css";
 @import "./workflow.css";
+@import "./goals.css";
 @import "./entry.css";
 @import "./submit.css";
 @import "./profile.css";
+@import "./maintainer.css";
 @import "./moderate.css";
 @import "./about.css";
 @import "./reviewing.css";

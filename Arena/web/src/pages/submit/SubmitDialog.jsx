@@ -54,7 +54,7 @@ function GoalFields({ kind, onKind }) {
   );
 }
 
-// Proposing a goal (#submit): the form opens over the Workflow page, where a goal ends up.
+// Proposing a goal (#submit): the form opens over the list the reader came from, Goals or Workflow.
 export default function SubmitDialog() {
   const { state, ready, route, carryNotice, askToSignIn } = useArena();
   const [kind, setKind] = useState("question");
@@ -66,7 +66,7 @@ export default function SubmitDialog() {
 
   const close = () => {
     setError("");
-    if (window.location.hash === "#submit") window.location.hash = "#workflow";
+    if (window.location.hash === "#submit") window.location.hash = `#${route.origin}`;
   };
   const signIn = () => {
     close();

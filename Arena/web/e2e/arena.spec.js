@@ -31,7 +31,7 @@ async function open(page, hash, user = null) {
 test("a menu opens on pointing at its tab, and goes to a page", async ({ page }) => {
   await open(page, "home");
   await page.locator("summary", { hasText: "About" }).hover();
-  await page.getByRole("link", { name: "Overview" }).first().click();
+  await page.locator("#arena-nav").getByRole("link", { name: "Overview" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
   await expect(page.locator(".nav-menu[open]")).toHaveCount(0);
 });
@@ -136,4 +136,39 @@ test("the pages of About, and an old link to a handbook's page", async ({ page }
   await expect(page.getByText("Nothing else.")).toBeHidden();
   await page.getByText("10-copyright").click();
   await expect(page.getByText("Nothing else.")).toBeVisible();
+});
+
+test("goals: search, filter, and going back to the list", async ({ page }) => {
+  answers.directions = { directions: [{ id: "tidy", title: "Tidy spacetime", url: "https://core.test/tidy", status: "ongoing", text: "# Tidy spacetime\n\nMetrics." }] };
+  await open(page, "goals");
+  await expect(page.getByText("2 goals")).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search goals" }).fill("metrics");
+  await expect(page.locator(".goal-row")).toHaveCount(1);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await page.getByRole("button", { name: /Goal type/ }).click();
+  await page.getByRole("option", { name: "Questions" }).click();
+  await expect(page.locator(".goal-row")).toHaveCount(1);
+  await page.getByRole("button", { name: "Work on this" }).click();
+  await expect(page.getByText("physlib-frontier work --question ice")).toBeVisible();
+  await page.locator(".goal-row").getByRole("link", { name: "Why does ice float?" }).click();
+  await page.getByRole("link", { name: "← All goals" }).click();
+  await expect(page.locator(".goal-row")).toHaveCount(1);   // the filter is as it was
+});
+
+test("the Maintainer page: what waits, and asking for another review", async ({ page }) => {
+  const at = Math.floor(Date.now() / 1000) - 3600;
+  const sentBack = { number: 7, subject: "Add question: Why is the sky blue", url: "https://core.test/7", kind: "Add question", status_text: "Sent back", updated: at, events: [] };
+  answers["submissions/pending"] = { can_approve: true, submissions: [], stuck: [sentBack],
+    needs_person: [{ number: 8, subject: "Prove it", url: "https://core.test/8", kind: "Question", author: "bo", patch_set: 2, updated: at, why: "It gave up.", asked: null }] };
+  answers.people = { people: [{ login: "bo", roles: ["User"], proposals: 0, approved: 0, votes: 1, comments: 0, reviewer_keys: 0, changes: 3, trusted: false }] };
+  answers["reviewer-keys/all"] = { keys: [{ owner: "bo", provider: "openai", scope: "own", daily_limit: 5, reviews_today: 1, total_reviews: 2, named: false, state: "working", usable: true, created_at: at }] };
+  const posts = await open(page, "maintainer", { login: "ada", maintainer: true });
+  await expect(page.getByRole("link", { name: "Maintainer: 2 waiting for you" })).toBeVisible();
+  await page.getByRole("button", { name: "Withdraw" }).click();
+  expect(posts).toEqual([]);   // it asks once more
+  await page.getByRole("button", { name: "Withdraw it: click again" }).click();
+  await page.getByRole("button", { name: "Review again" }).last().click();
+  await page.getByRole("button", { name: "Make trusted" }).click();
+  await expect.poll(() => posts).toEqual([["stuck", { number: 7, action: "withdraw" }], ["review-again", { number: 8 }], ["trusted", { login: "bo", trusted: true }]]);
+  await expect(page.getByText("1 key from 1 person")).toBeVisible();
 });

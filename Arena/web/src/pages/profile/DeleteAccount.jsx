@@ -24,6 +24,7 @@ export default function DeleteAccount({ onCancel }) {
       <p>This deletes everything PhyslibArena keeps about you, at once and for good:</p>
       <ul>
         <li>your reviewer keys: no reviewer can use them again;</li>
+        <li>being a trusted reviewer (your key stays in the repository until a maintainer removes it);</li>
         <li>your votes and comments;</li>
         <li>your submissions, waiting or decided;</li>
         <li>your sign-ins, on every device.</li>

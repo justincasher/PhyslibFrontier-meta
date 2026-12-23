@@ -9,6 +9,7 @@ import Item, { EmptyItem } from "../../ui/Item.jsx";
 import { ExternalLink } from "../../ui/links.jsx";
 import DeleteAccount from "./DeleteAccount.jsx";
 import ReviewerKeys from "./ReviewerKeys.jsx";
+import TrustedReviewer from "./TrustedReviewer.jsx";
 
 async function loadMine() {
   const [votes, questions, directions, papers, mine] = await Promise.all(
@@ -91,6 +92,7 @@ export default function ProfilePage({ route }) {
         )}
       </div>
       {user && deleting && <DeleteAccount onCancel={() => setDeleting(false)} />}
+      {user && <TrustedReviewer login={user.login} />}
       {user && <ReviewerKeys />}
       {user && <Mine />}
     </section>

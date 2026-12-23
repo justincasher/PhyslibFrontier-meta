@@ -73,8 +73,9 @@ export default function EntryPage({ route }) {
   const { data: entry, failed } = useLoad(`${kind}/${id}`, () => api(`/api/${ENTRY_KINDS[kind].api}/${encodeURIComponent(id)}`));
   return (
     <section data-view="entry" aria-labelledby="goal-title">
-      <p className="goal-back"><a className="text-button" href="#workflow">← Workflow</a></p>
-      {entry ? <Entry key={`${kind}/${id}`} kind={kind} entry={entry} /> : !failed && <p className="muted">Loading…</p>}
+      <p className="goal-back"><a className="text-button" href={`#${route.origin}`}>{route.origin === "goals" ? "← All goals" : "← Workflow"}</a></p>
+      {entry ? <Entry key={`${kind}/${id}`} kind={kind} entry={entry} /> : (
+        <p className="muted" role="status">{failed ? "This goal couldn't be loaded. Try opening it again." : "Loading…"}</p>)}
     </section>
   );
 }

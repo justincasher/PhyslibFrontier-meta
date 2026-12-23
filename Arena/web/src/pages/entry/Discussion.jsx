@@ -44,7 +44,8 @@ function Compose({ onPost }) {
 }
 
 // What people say about a goal. Comments are kept on the Arena only: writers never read them.
-export default function Discussion({ item }) {
+// `onChanged` hears when a comment is added or removed.
+export default function Discussion({ item, onChanged }) {
   const { setNotice } = useArena();
   const { data, reload } = useLoad(`comments/${item}`, () => api(`/api/comments?item=${encodeURIComponent(item)}`));
   const comments = data?.comments || [];
@@ -52,6 +53,7 @@ export default function Discussion({ item }) {
     try {
       await api(path, body);
       await reload();
+      onChanged?.();
       return true;
     } catch (error) {
       setNotice(error.message);
