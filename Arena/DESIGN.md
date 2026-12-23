@@ -1,28 +1,34 @@
-# Arena design and CSS
+# Arena design and code
 
-The Arena shares physlib.io's typography, colours and footer: Geist for text, STIX Two Text for page titles and section headings (`--serif`), the paper page and ink text, white cards with `--radius-lg` corners, and the dark footer sheet. Keep it plain: one page with a few views, switched by the address's `#fragment`.
+The Arena shares physlib.io's typography, colours and footer: Geist for text, STIX Two Text for page titles and section headings (`--serif`), the paper page and ink text, hairlines between entries rather than boxes, and the dark footer. A long list is a table with a few rows a page and the page numbers below it (`ui/Pages.jsx`). The home page is the Arena's own: a compact page to start from, with its grid beside the title and one row for each way to help, not physlib.io's full-screen opening and bands. A part that is dark in either mode (the footer, the notice at the top) is marked `data-tone="dark"`, which gives it the dark colours; the header follows whatever is behind it (`site/tone.js`). Keep it plain: one site with a few pages, switched by the address's `#fragment`.
 
-| File | Holds |
+It is a React site built with Vite, in [`web/src`](web/src):
+
+| Folder | Holds |
 | --- | --- |
-| [`public/physlib-theme.css`](public/physlib-theme.css) | Physlib's fonts, light and dark colour tokens, base forms and buttons. Use `--foreground` and `--muted` for text, `--accent` for interaction, and `--background`, `--surface`, `--surface-secondary` and `--border` for surfaces. |
-| [`public/styles.css`](public/styles.css) | Imports the theme. The banner, header, and the styles of the Arena's views. |
-| [`public/index.html`](public/index.html) | The header, one `<section data-view="…">` per view, and Physlib's footer. |
-| [`public/app.js`](public/app.js) | Loads each view's data and shows it. |
-| [`public/physlib-navbar.js`](public/physlib-navbar.js) | The light/dark switch in the header. |
-| [`public/landing-ripple.js`](public/landing-ripple.js) | The landing page's grid: straight at rest, it ripples and shows 0s and 1s under the pointer. Still for touch and reduced motion. |
+| [`pages/`](web/src/pages) | A folder for each page: `home`, `workflow`, `entry` (a question, a direction or a paper), `submit`, `profile`, `holding`, `moderate`, `about` (its short pages, and `Guide.jsx`, which they share), `reviewing` (how review works, and the handbooks), `technical`, `behaviour`. |
+| [`site/`](web/src/site) | What surrounds every page: the header and its menus, the phone menu, the footer, the light/dark switch and signing in. |
+| [`ui/`](web/src/ui) | Small pieces several pages use: symbols, dialogs, copy buttons, chips, Markdown, maths and Lean code. |
+| [`lib/`](web/src/lib) | Everything that isn't shown: the API, addresses, dates, and reading Markdown, Lean and changes. Its tests are beside it. |
+| [`keys/`](web/src/keys) | The encryption of a reviewer key in the browser. The Reviewer's tests run it too. |
+| [`styles/`](web/src/styles) | `tokens.css` (fonts and colours, light and dark), `ui.css` (what pages share), then a file for each page. |
 
-Use `button primary` for the main action, `button` for others, and `text-button` for links that act like buttons.
+Use `--foreground` and `--muted` for text, `--accent` for interaction, and `--background`, `--surface`, `--surface-secondary` and `--border` for surfaces. Use `button primary` for the main action, `button` for others, and `text-button` for buttons that look like links.
 
-## Add a view
+Keep files under about 500 lines and functions under about 60.
 
-1. Add a `<section data-view="name" hidden>` to `index.html`, with one `h1 class="view-title"`.
-2. Add a header link `<a class="site-nav-type" href="#name">`.
-3. Add a function to `VIEWS` in `app.js` that loads and shows its data.
+## Add a page
+
+1. Add a folder in `pages/` with a component that returns a `<section data-view="name">` with one `h1`.
+2. Name its address in `PAGES` in `lib/route.js`, and its component in `PAGES` in `App.jsx`.
+3. Add its link in `site/nav.js`, and its styles as a file imported by `styles/index.css`.
+
+If someone may sign in from it, also allow its address in `RETURN_HASH` in `backend/github_auth.py`, so signing in comes back to it.
 
 ## Safety
 
-Text people submitted is only ever set with `textContent`, never as HTML. The server's Content Security Policy only allows scripts from the Arena itself, so keep all scripts in files: no inline `<script>` and no `onclick=` attributes.
+Text people submitted is only ever shown as text: never use `dangerouslySetInnerHTML`. The server's Content Security Policy only allows scripts from the Arena itself, so keep all scripts in files.
 
 ## Before merging a change to the pages
 
-Check it in light and dark mode, at phone and desktop widths, and with the keyboard alone.
+Run `pnpm test:unit` in `web/`. Check the page in light and dark mode, at phone and desktop widths, and with the keyboard alone.
