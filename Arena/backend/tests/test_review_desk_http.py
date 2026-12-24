@@ -127,7 +127,7 @@ class Endpoints(unittest.TestCase):
 
         class Keys:
             enabled, settings, _token, server_id = True, {"arena_url": self.base}, SERVER_TOKEN, "reviewer-1"
-        server_side = desk.Desk({"desk": {"enabled": True, "take_seconds": 30, "answer_seconds": 30, "poll_seconds": 0.2,
+        server_side = desk.Desk({"ai": {"model": "claude-opus-5-5"}, "desk": {"enabled": True, "take_seconds": 30, "answer_seconds": 30, "poll_seconds": 0.2,
                                           "reviewers": [{"login": "erin", "public_key": public(erin)}]}},
                                 Keys(), lambda message: None)
         self.assertTrue(server_side.online(version))
@@ -148,7 +148,7 @@ class Endpoints(unittest.TestCase):
         self.assertIsNotNone(job)
         self.assertEqual(job["payload"]["change"], payload["change"])   # the Unicode arrives as it was sent
         self.assertEqual(desk.fingerprint(job["payload"]), job["fingerprint"])
-        result = {"version": version, "backend": "claude", "model": "m", "security": {"decision": "pass", "reason": ""},
+        result = {"version": version, "backend": "claude", "model": "claude-opus-5-5", "security": {"decision": "pass", "reason": ""},
                   "pages": {"Code": {"Basic.md": {"applies": True, "score": 5, "points": []}}}}
         signed = base64.b64encode(erin.sign(desk.signed_text(job["fingerprint"], job["id"], result))).decode()
         self.assertEqual(self.as_reviewer("erin", erin, "/api/desk/reviewer/answer",

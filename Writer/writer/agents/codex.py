@@ -314,13 +314,25 @@ def run(cfg: dict, system: str, note: str, ctx, tools: list, document=None) -> d
     return ctx.submission
 
 
+def offers(model: str) -> bool:
+    """Whether this Codex's model catalog has `model`."""
+    try:
+        models = json.loads(_catalog())["models"]
+    except (CodexError, ValueError, KeyError):
+        return False
+    return any(model in (entry.get("slug"), entry.get("model"), entry.get("id"), entry.get("name"))
+               for entry in models if isinstance(entry, dict))
+
+
 def ask_json(cfg: dict, reviewer_cfg: dict, system: str, text: str, schema: dict, effort: str) -> dict:
-    """One self-review question, answered by Codex in a session with no tools, as JSON for `schema`."""
+    """One review question, answered by Codex in a session with no tools, as JSON for `schema`, with the
+    reviewers' reasoning effort for it (as the reviewer servers ask OpenAI's API: Reviewer/app/ai.py)."""
     import jsonschema
 
     try:
         verify_tools()
-        answer = _exec(settings(cfg), system, text, schema=schema)
+        answer = _exec(settings(cfg), system, text, schema=schema,
+                       extra=["-c", f"model_reasoning_effort={json.dumps(effort)}"])
     except CodexError as error:
         raise ReviewUnavailable(str(error)) from None
     try:

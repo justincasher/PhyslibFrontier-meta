@@ -1,7 +1,8 @@
 """The backends that can run the writing agent. Choose one with --agent, or [agent] backend in
 writer.toml; base.py says what each provides.
 
-    claude     Claude Code, on your Claude subscription (the default)
+    claude     Claude Code, on your Claude subscription (the default; without it, Codex, then the API key:
+               choice.py)
     api        your Anthropic API key
     codex      Codex, on your ChatGPT subscription ([agents.codex])
     ollama     a model in Ollama, on your own computer ([agents.ollama])

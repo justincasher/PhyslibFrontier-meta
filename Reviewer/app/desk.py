@@ -28,13 +28,25 @@ import urllib.request
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent
-PROVIDER = "anthropic"   # a review is one provider's throughout; trusted reviewers use Claude
+# How a trusted reviewer may run the AI checks (the writer's backend), and whose model that is: Claude, with
+# Claude Code or their Anthropic API key, or OpenAI's model with Codex on their ChatGPT subscription. Either way
+# it is the model this server would use for that provider ([ai] in reviewer.toml), at the same efforts. A trusted
+# reviewer's review doesn't fix the provider for a change's later reviews (main.py reviewed_by).
+BACKENDS = {"claude": "anthropic", "api": "anthropic", "codex": "openai"}
 MAX_POINTS = 60
 MAX_TEXT = 20_000
 
 
 MAX_PAGES = 80                # handbook pages a job may ask to be scored (the reviewers' are about 20)
 MAX_PAGE_CHARACTERS = 60_000
+
+
+def provider_model(cfg: dict, provider: str) -> str | None:
+    """The model this server reviews with for `provider` (as ai.settings): [ai] model for Anthropic, [ai.<provider>]
+    model for the others; None if it has none."""
+    section = cfg.get("ai") or {}
+    own = section if provider == "anthropic" else section.get(provider)
+    return (own or {}).get("model") if isinstance(own, dict) else None
 
 
 def prompts(config_path: Path) -> tuple[str, str]:
@@ -191,13 +203,13 @@ class DeskAI:
     """A trusted reviewer's finished AI checks, in the shape the reviewer's review uses for its AI (as
     reviewer_keys.KeyedAI): it answers only for exactly the change, prompts and pages the job carried."""
 
-    provider = PROVIDER
     answered = True
 
     def __init__(self, payload: dict, security: dict, pages: dict, reviewer: str, finished_at: float,
                  backend: str, unavailable: type[Exception]):
         self.payload, self.security, self.pages = payload, security, pages
         self.reviewer, self.finished_at, self.backend = reviewer, finished_at, backend
+        self.provider = BACKENDS.get(backend, "anthropic")
         self.unavailable = unavailable
 
     def _same(self, prompt: str, change: str, field: str) -> None:
@@ -216,8 +228,9 @@ class DeskAI:
                 for key, entry in self.pages.items()}
 
     def credit(self) -> str:
-        # Ends the reviewer's "AI reviewer: <model> (Anthropic), on ..." line (MODEL_LINE in main.py).
-        how = {"claude": "with Claude Code", "api": "with their Anthropic API key"}.get(self.backend, "")
+        # Ends the reviewer's "AI reviewer: <model> (<provider>), on ..." line (MODEL_LINE in main.py).
+        how = {"claude": "with Claude Code", "api": "with their Anthropic API key",
+               "codex": "with Codex on their ChatGPT subscription"}.get(self.backend, "")
         return (f"on the computer of trusted reviewer @{self.reviewer}{' ' + how if how else ''}, "
                 f"finished {when(self.finished_at)}")
 
@@ -312,6 +325,13 @@ class Desk:
                 raise ValueError(f"the reviewer couldn't review it ({(result or {}).get('error', 'no result')})")
             if result.get("version") != payload["version"]:
                 raise ValueError("it was made by a different review version")
+            provider = BACKENDS.get(str(result.get("backend") or ""))
+            if provider is None:
+                raise ValueError(f"it was made with {result.get('backend')!r}, which isn't one of "
+                                 f"{', '.join(BACKENDS)}")
+            if not provider_model(self.cfg, provider) or result.get("model") != provider_model(self.cfg, provider):
+                raise ValueError(f"it was made with the model {result.get('model')!r}, not this server's for "
+                                 f"{provider} ({provider_model(self.cfg, provider) or 'none'})")
             security, pages = check_result(result, payload["pages"])
         except ValueError as error:
             self.log(f"Change {payload['change_number']}: a trusted reviewer's answer wasn't used, because {error}; "

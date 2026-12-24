@@ -58,5 +58,38 @@ class NetworkBlips(unittest.TestCase):
         self.assertIn("Couldn't read your account from https://frontier", str(stop.exception.code))
 
 
+class ClaimingHalfway(unittest.TestCase):
+    """The note is what makes a change a claim: if it can't be posted, the change is given back at once."""
+
+    def test_a_claim_whose_note_fails_is_given_back(self):
+        calls = []
+
+        def gerrit(cfg, env, path, body=None):
+            calls.append(path)
+            if path == "changes/":
+                return {"_number": 317, "id": "PhyslibFrontier~317"}
+            if path.endswith("/review"):
+                raise urllib.error.URLError("EOF occurred in violation of protocol")
+            return None
+        cfg = {"core": {"url": "https://frontier.example", "project": "PhyslibFrontier", "branch": "main"}}
+        with mock.patch.object(main, "gerrit_request", gerrit), mock.patch.object(main, "log"):
+            with self.assertRaises(urllib.error.URLError):
+                main.claim_item(cfg, {}, {}, "paper", "2104.14555", "A paper")
+        self.assertEqual(calls, ["changes/", "changes/PhyslibFrontier~317/revisions/current/review",
+                                 "changes/PhyslibFrontier~317/abandon"])
+
+    def test_a_claim_left_without_its_note_is_a_leftover(self):
+        claim = {"work_in_progress": True, "messages": [], "current_revision": "r1",
+                 "revisions": {"r1": {"_number": 1, "commit": {"message": (
+                     f"Working on paper 2104.14555: A paper\n\nA claim on the paper: {main.CLAIM_BODY}.\n\n"
+                     "Task: paper\nPaper: 2104.14555\n")}}}}
+        self.assertEqual(main.leftover(claim, {}), "claim")
+        # Not once it has the writer's own work, or is ready for review.
+        self.assertIsNone(main.leftover({**claim, "work_in_progress": False}, {}))
+        worked = {**claim, "current_revision": "r2",
+                  "revisions": {"r2": {"_number": 2, "commit": {"message": "Paper links\n\nTask: paper\n"}}}}
+        self.assertIsNone(main.leftover(worked, {}))
+
+
 if __name__ == "__main__":
     unittest.main()

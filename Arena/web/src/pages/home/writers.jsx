@@ -7,7 +7,7 @@ export const INSTALL = "uv tool install git+https://github.com/physlib-community
 
 const Uv = () => <ExternalLink href="https://docs.astral.sh/uv/getting-started/installation/">uv</ExternalLink>;
 const Ollama = () => <ExternalLink href="https://ollama.com">Ollama</ExternalLink>;
-const MoreModels = () => <ExternalLink href={metaFile("Writer/README.md#using-another-model")}>More models and providers ↗</ExternalLink>;
+const MoreModels = () => <ExternalLink href={metaFile("Writer/README.md#choosing-the-agent")}>More models and providers ↗</ExternalLink>;
 
 function CoreAccount() {
   const { core } = useCoreLinks();

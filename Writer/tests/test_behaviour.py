@@ -460,7 +460,7 @@ def abandon_not_offered(world):
 
 def sized_context(world):
     return Context(workspace=mock.Mock(), sandbox=mock.Mock(), may_change=lambda path: True,
-                   check=lambda: "All checks passed.", can_update_dependencies=False, output_characters=10000,
+                   check=lambda full=False: "All checks passed.", can_update_dependencies=False, output_characters=10000,
                    size=lambda: world.size)
 
 
@@ -475,7 +475,7 @@ def change_of_size(world, added, deleted):
 
 @steps.step("the agent runs check")
 def runs_check(world):
-    world.said = tool(sized_context(world), "check").call({})
+    world.said = tool(sized_context(world), "CI-check").call({})
 
 
 @steps.step("it is told the change adds {added} lines and deletes {deleted}")
@@ -696,6 +696,17 @@ def leftover_claim(world, question):
     found["work_in_progress"] = True
     world.open.append(found)
     # The new change the round makes then passes and merges.
+    world.reviews = [question_change(question, [verdict(1, PASSED)], status="MERGED")]
+
+
+@steps.step('my claim on "{question}" was opened by a run that stopped before saying it was a claim')
+def unnoted_claim(world, question):
+    found = question_change(question, [])
+    found["work_in_progress"] = True
+    found["revisions"]["rev1"]["commit"]["message"] = (
+        f"Working on question {question}: Title\n\nA claim on the question: {main.CLAIM_BODY}.\n\n"
+        + QUESTION.format(question) + "\n")
+    world.open.append(found)
     world.reviews = [question_change(question, [verdict(1, PASSED)], status="MERGED")]
 
 

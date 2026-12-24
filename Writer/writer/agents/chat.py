@@ -24,7 +24,7 @@ import urllib.request
 
 from agents.base import AgentError, ReviewUnavailable, ToolBox, UsageLimit, fetch_tool, parse_json, pdf_text, say
 
-NUDGE = ("Carry on with the task using the tools. When the change is done and `check` passes, call submit. "
+NUDGE = ("Carry on with the task using the tools. When the change is done and `CI-check` passes, call submit. "
          "If the task can't be done, call submit and say why.")
 PAPER_LIMIT = 150_000
 

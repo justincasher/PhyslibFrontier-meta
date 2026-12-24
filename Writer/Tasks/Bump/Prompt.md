@@ -16,7 +16,7 @@ PhyslibFrontier depends on Physlib directly, in `lakefile.toml`. Mathlib and the
    - Fix things properly. Don't weaken a statement, and never use `sorry`, to make something compile.
    - You may fix a question's `Solution.lean`, and its `Challenge.lean` if that no longer compiles. Change a `Challenge.lean` only as the new versions force, for example a renamed declaration or a changed notation, so that each statement still means exactly what it did: never weaken, strengthen, drop or add a lemma to prove. Every lemma `Solution.lean` proves for the challenge must then have exactly the statement `Challenge.lean` gives it (CI compares them), so change both files together.
 6. **Remove what has moved upstream.** For each definition and lemma in `PhyslibFrontier/`, search the new Physlib and Mathlib for the same result. If one is there now, delete PhyslibFrontier's copy and use the upstream one everywhere in `PhyslibFrontier/`. Make sure the upstream result really says the same thing, not just something with a similar name. A declaration that a question's `Challenge.lean` uses may go too, once the challenge uses the upstream one, which must say exactly the same thing; otherwise keep it.
-7. **Check.** Run `check` and fix everything it reports.
+7. **Review, then CI.** Call `review` until every page scores 5, then run `CI-check` and fix everything it reports.
 
 If the latest Physlib can't be made to work, for example because something PhyslibFrontier needs was removed with no replacement, stop, and submit without changes, explaining exactly what breaks.
 

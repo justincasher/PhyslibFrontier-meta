@@ -65,12 +65,19 @@ ISOLATION_FLAGS = ["--setting-sources", "", "--strict-mcp-config", "--no-session
 REVIEW_FLAGS = ["--safe-mode", "--tools", "", "--disallowedTools", "mcp__*"]
 
 
+TOOL_TIMEOUT_MS = 3 * 3600 * 1000   # how long one tool call may take, a full build or CI run included
+
+
 def _subscription_env() -> dict:
     """The environment for Claude Code, without API credentials, so it uses the subscription login."""
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
     env.update(ISOLATION_ENV)
-    # Commands such as a full build can take a long time; let one tool call run for up to 3 hours.
-    env["MCP_TOOL_TIMEOUT"] = str(3 * 3600 * 1000)
+    # Commands such as a full build can take a long time; let one tool call run for up to 3 hours. Claude Code also
+    # gives up on a tool call that has said nothing for 5 minutes, whatever MCP_TOOL_TIMEOUT says ("sent no
+    # response or progress for 305s"), and a full `CI-check` can take longer: the agent then called it again, and
+    # that call ran the whole CI again for nobody. The writer's server entry says so too (TOOL_TIMEOUT_MS).
+    env["MCP_TOOL_TIMEOUT"] = str(TOOL_TIMEOUT_MS)
+    env["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"] = str(TOOL_TIMEOUT_MS)
     return env
 
 
@@ -96,7 +103,7 @@ def run(cfg: dict, system: str, note: str, ctx, tools: list,
     folder = Path(tempfile.mkdtemp(prefix="physlib-frontier-agent-"))
     try:
         (folder / "system-prompt.md").write_text(system)
-        mcp = {"mcpServers": {SERVER_NAME: {"type": "http", "url": server.url,
+        mcp = {"mcpServers": {SERVER_NAME: {"type": "http", "url": server.url, "timeout": TOOL_TIMEOUT_MS,
                                             "headers": {"Authorization": f"Bearer {server.token}"}}}}
         (folder / "mcp.json").write_text(json.dumps(mcp))
         os.chmod(folder / "mcp.json", 0o600)

@@ -31,6 +31,14 @@ class IsolationTest(unittest.TestCase):
             self.assertEqual(env[name], "1")
         self.assertNotIn("ANTHROPIC_API_KEY", env)
 
+    def test_a_long_tool_call_isnt_given_up_on(self):
+        # Claude Code gives up on a tool call that says nothing for 5 minutes unless told otherwise; a full
+        # `CI-check` can take longer.
+        env = cc._subscription_env()
+        self.assertEqual(env["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"], str(cc.TOOL_TIMEOUT_MS))
+        self.assertEqual(env["MCP_TOOL_TIMEOUT"], str(cc.TOOL_TIMEOUT_MS))
+        self.assertGreaterEqual(cc.TOOL_TIMEOUT_MS, 3600 * 1000)
+
     def test_the_self_review_runs_isolated_in_safe_mode_with_no_tools(self):
         run, calls = answering("x")
         with mock.patch.object(cc.shutil, "which", return_value="/bin/claude"), mock.patch.object(cc.subprocess, "run", run):

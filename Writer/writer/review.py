@@ -47,6 +47,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import agents
 import local_review
 import selfupdate
 
@@ -67,7 +68,13 @@ UP_TO_DATE_SECONDS = 5 * 60   # how often it looks for a newer version (and star
 WRITER_STOP_SECONDS = 120   # how long write-review waits for its writer to tidy up and stop
 INTERRUPTED = threading.Event()   # set once Ctrl-C reached this process (and so the writer too)
 BRANCH = os.environ.get("PHYSLIB_FRONTIER_BRANCH", "main")   # the launcher's branch: the latest code
-BACKENDS = ("claude", "api")   # Claude, as the reviewers use: a change is one provider's throughout
+# How this computer may run the reviewers' AI checks, each on the model the reviewer servers use for its provider
+# (desk.BACKENDS): Claude with Claude Code or your API key, or OpenAI's model with Codex on your ChatGPT subscription.
+BACKENDS = tuple(desk.BACKENDS)
+HOW = {"claude": "Claude Code", "api": "your Anthropic API key", "codex": "Codex, on your ChatGPT subscription"}
+NOT_THESE = ("Reviewing for the servers uses the reviewers' own models: Claude, with Claude Code (--agent claude) "
+             "or your Anthropic API key (--agent api), or OpenAI's, with Codex on your ChatGPT subscription "
+             "(--agent codex).")
 
 
 class Stop(Exception):
@@ -344,28 +351,44 @@ class Limits:
                 pass
 
 
+def review_model(reviewer_cfg: dict, backend: str) -> str:
+    """The reviewer servers' model for `backend`'s provider, which the review runs on, or SystemExit saying why
+    this computer can't review with it."""
+    if backend not in BACKENDS:
+        raise SystemExit(NOT_THESE)
+    model = desk.provider_model(reviewer_cfg, desk.BACKENDS[backend])
+    if not model:
+        raise SystemExit(f"The reviewers have no model for {desk.BACKENDS[backend]} ([ai] in Reviewer/reviewer.toml), "
+                         "so this can't review with it.")
+    if backend == "codex" and not agents.backend("codex").offers(model):
+        raise SystemExit(f"Your Codex doesn't offer {model}, the reviewers' OpenAI model. Update Codex "
+                         "(`npm install -g @openai/codex`), or review with Claude (--agent claude or --agent api).")
+    return model
+
+
 def run(cfg: dict, reviewer_cfg: dict, backend: str, capacity: int, log, until=None, own_only: bool = False,
         limits: Limits | None = None, login: str | None = None) -> int:
     """Review for the servers until Ctrl-C (or until `until()` says so): 0 when stopped, 1 on a problem.
     With own_only, only changes this person uploaded. With limits, at most so many an hour or a day: at a
     limit it goes offline, so the servers don't wait for it, and comes back once it is under it."""
     limits = limits or Limits()
-    if backend not in BACKENDS:
-        raise SystemExit("Reviewing for the servers uses Claude, as the reviewers do: Claude Code (--agent claude) "
-                         "or your Anthropic API key (--agent api).")
+    model = review_model(reviewer_cfg, backend)
+    if backend == "codex":
+        # The reviewers' OpenAI model, whatever --model or writer.toml say the writer's Codex runs on.
+        cfg = {**cfg, "agents": {**cfg.get("agents", {}), "codex": {**cfg.get("agents", {}).get("codex", {}),
+                                                                    "model": model}}}
     problem = out_of_date(BRANCH)
     if problem:
         raise SystemExit(f"Not reviewing: {problem}. Only the latest version may review.")
     client, me = ready(cfg, login)
     version = desk.review_version(META / "Reviewer" / "reviewer.toml")
-    model = reviewer_cfg["ai"]["model"]
     api_key = (SECRETS / "anthropic-api-key").read_text().strip() if backend == "api" else None
     limited = ", ".join(f"at most {n} {per}" for n, per in ((limits.per_hour, "an hour"), (limits.per_day, "a day"))
                         if n)
     log(f"Reviewing for the reviewer servers as trusted reviewer @{me['login']}"
         f"{', only your own changes' if own_only else ''}, up to {capacity} change(s) at a time"
         f"{', ' + limited if limited else ''}, with {model} "
-        f"({'Claude Code' if backend == 'claude' else 'your Anthropic API key'}). "
+        f"({HOW[backend]}). "
         "Changes are read as text only; nothing of them runs here. Ctrl-C to stop.")
 
     stopping = threading.Event()
@@ -424,15 +447,14 @@ def run(cfg: dict, reviewer_cfg: dict, backend: str, capacity: int, log, until=N
             if time.monotonic() - checked > UP_TO_DATE_SECONDS:
                 checked = time.monotonic()
                 if selfupdate.can_update() and selfupdate.behind(META):
-                    # Only the latest version may review: go offline, finish what this computer holds, then start
-                    # again on the latest version (the physlib-frontier command updates first).
+                    # Only the latest version may review: take nothing new, and stop checking in (the Arena stops
+                    # offering this computer jobs within a minute and a half), finish what this computer holds,
+                    # then go offline (below) and start again on the latest version (the physlib-frontier command
+                    # updates first). Not offline now: that gives back the jobs it holds, which the servers then
+                    # review themselves, and the answers it sends as it finishes them would be refused.
                     log("A newer version is out: finishing the reviews under way here, then starting again on it.")
                     restart = True
                     stopping.set()
-                    try:
-                        client.call("offline")
-                    except Exception:  # noqa: BLE001 - the check-in lapses by itself
-                        pass
                     break
                 problem = out_of_date(BRANCH)
                 if problem and not problem.startswith("it couldn't check"):   # offline: carry on, look again later
@@ -477,8 +499,16 @@ def run(cfg: dict, reviewer_cfg: dict, backend: str, capacity: int, log, until=N
     return code
 
 
+def reviewing_command(capacity: int, backend: str, per_hour: int | None = None,
+                      per_day: int | None = None) -> list[str]:
+    """write-review's reviewer half: `review`, only your own changes, with write-review's capacity, agent and
+    limits (--max-per-hour, --max-per-day)."""
+    return ["review", "--self-review-only", "--for-write-review", "--capacity", str(capacity), "--agent", backend,
+            *(["--max-per-hour", str(per_hour)] if per_hour else []), *(["--max-per-day", str(per_day)] if per_day else [])]
+
+
 def write_and_review(argv: list[str], cfg: dict, reviewer_cfg: dict, backend: str, capacity: int, log,
-                     login: str | None = None) -> int:
+                     login: str | None = None, per_hour: int | None = None, per_day: int | None = None) -> int:
     """`write-review`: write a change (`work`, in a separate process) and review it, and only it, for the
     servers in this one, so the two never share anything. Like `work`, one change by default, seen through
     review until it merges or is abandoned; with --loop, one after another until Ctrl-C."""
@@ -489,14 +519,14 @@ def write_and_review(argv: list[str], cfg: dict, reviewer_cfg: dict, backend: st
                          f"work.\n\n{why}") from None
     # The reviewer half's own start-up checks first, so a problem there stops write-review before anything is
     # written (run makes them again).
-    if backend not in BACKENDS:
-        raise SystemExit("Reviewing for the servers uses Claude, as the reviewers do: Claude Code (--agent claude) "
-                         "or your Anthropic API key (--agent api).")
+    review_model(reviewer_cfg, backend)
     problem = out_of_date(BRANCH)
     if problem:
         raise SystemExit(f"Not reviewing: {problem}. Only the latest version may review.")
-    writing = ["work", *argv]
-    reviewing = ["review", "--self-review-only", "--for-write-review", "--capacity", str(capacity), "--agent", backend]
+    # The writer half runs on the same as the reviewer half, unless --agent says otherwise.
+    named = any(arg == "--agent" or arg.startswith("--agent=") for arg in argv)
+    writing = ["work", *argv] if named else ["work", "--agent", backend, *argv]
+    reviewing = reviewing_command(capacity, backend, per_hour, per_day)
     log("Writing in a separate process: " + " ".join(writing))
     INTERRUPTED.clear()
     writer, reviewer = start(writing), start(reviewing)

@@ -178,11 +178,32 @@ Feature: What the reviewer does
       And the change was built and its CI run on the server
       And the review passes, naming @alice and when she finished
 
+    Scenario: A change a trusted reviewer's code review sends back isn't built
+      Their code review is done before the server builds anything, so when it sends the change back the server
+      votes at once: the next patch set is built and checked. Most changes pass CI, and over half are sent back
+      by the code review.
+
+      Given a trusted reviewer, @alice, is online and her code review sends the change back
+      When the reviewer reviews a change
+      Then nothing was built
+      And the code review sends it back, naming @alice, and says CI wasn't run
+
     Scenario: A change a trusted reviewer's security check blocks is never built
       Given a trusted reviewer, @alice, is online and blocks the change
       When the reviewer reviews a change
       Then nothing was built
       And the security check blocks it, naming @alice
+
+    Scenario: A trusted reviewer can do the checks with OpenAI's model, through Codex
+      Given a trusted reviewer, @alice, is online and passes the change with Codex on "gpt-6.2-sol"
+      When the reviewer reviews a change
+      Then no reviewer key was leased
+      And the review passes, naming "gpt-6.2-sol (OpenAI)" and @alice
+
+    Scenario: A trusted reviewer's answer from another model isn't used
+      Given a trusted reviewer, @alice, is online and passes the change with Codex on "gpt-5"
+      When the reviewer reviews a change
+      Then a reviewer key was leased and the server did the checks itself
 
     Scenario: When no trusted reviewer answers, the server does the checks on a reviewer key
       Given a trusted reviewer is online but never takes the change
@@ -306,6 +327,11 @@ Feature: What the reviewer does
       Given the reviewer's first review of a change was by "gpt-6.2-sol (OpenAI)"
       And a later one was by "claude-opus-5-5 (Anthropic)"
       Then the change is reviewed by OpenAI's model
+
+    Scenario: A trusted reviewer's review doesn't decide the provider
+      Given the reviewer's first review of a change was by "gpt-6.2-sol (OpenAI), on the computer of trusted reviewer @alice with Codex on their ChatGPT subscription, finished 2026-12-24 10:00 UTC"
+      And a later one was by "claude-opus-5-5 (Anthropic)"
+      Then the change is reviewed by Anthropic's model
 
     Scenario: A line that credits a key still names the model
       Given the reviewer's first review of a change was by "gpt-6.2-sol (OpenAI), on a key from @alice"

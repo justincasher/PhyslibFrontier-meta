@@ -56,4 +56,4 @@ jobs:
           shellcheck -x -S warning Core/server/setup Core/server/update Core/server/lib/common.sh \
             Arena/server/setup Arena/server/update Arena/server/lib/common.sh Arena/server/entrypoint.sh \
             Reviewer/server/setup Reviewer/server/update Reviewer/server/lib/common.sh Core/initial-setup \
-            Writer/setup Writer/write
+            Writer/setup Writer/write .github/scripts/writer-platform-check

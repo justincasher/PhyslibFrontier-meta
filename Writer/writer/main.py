@@ -32,7 +32,10 @@
 Options:
     --agent claude  run the agent with Claude Code on your Claude subscription (the default
                     when Claude Code is installed and signed in)
-    --agent api     run it with your Anthropic API key (./Writer/setup --api)
+    --agent codex   run it with Codex on your ChatGPT subscription (the default without
+                    Claude Code, when Codex is signed in with ChatGPT)
+    --agent api     run it with your Anthropic API key (./Writer/setup --api; the default
+                    when neither is ready and a key is stored)
     --task TASK     with work: the task to do, instead of one chosen for you
     --note TEXT     extra directions for the agent
     --no-upload     stop before uploading, leaving the change in Writer/.data/workspace
@@ -88,6 +91,7 @@ import json
 import os
 import random
 import re
+import shutil
 import signal
 import ssl
 import sys
@@ -115,7 +119,8 @@ import handbook  # noqa: E402
 import local_review  # noqa: E402
 import selfupdate  # noqa: E402
 from agent import Context, make_tools, system_prompt  # noqa: E402
-from agents.base import AgentError, Steps, UsageLimit  # noqa: E402
+from agents.base import AgentError, Steps, Timeline, UsageLimit, clock_text  # noqa: E402
+from agents import choice  # noqa: E402
 from sandbox import DependencyError, Sandbox, check_docker
 from workspace import Workspace, allowed
 
@@ -143,8 +148,22 @@ TERMINAL_CONTROL = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07
                               r"|[\x00-\x08\x0b-\x1f\x7f]")
 
 
+def _print(text: str) -> None:
+    print(TERMINAL_CONTROL.sub("", text), flush=True)
+
+
+# The output of `work` and `review` as numbered steps (agents/base.py Timeline), set by main(); other commands
+# print plainly.
+OUTPUT: dict[str, Timeline | None] = {"timeline": None}
+
+
 def log(message: str) -> None:
-    print(TERMINAL_CONTROL.sub("", message), flush=True)
+    message = TERMINAL_CONTROL.sub("", message)
+    timeline = OUTPUT["timeline"]
+    if timeline is None:
+        print(message, flush=True)
+    else:
+        timeline.show(message)
 
 
 ITEM_ID = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
@@ -245,6 +264,8 @@ def gerrit_get(cfg: dict, env: dict, path: str):
 # ------------------------------------------------------------ claims on questions, directions and papers (Reviewer/app/changelog.py)
 
 CHANGE_OPTIONS = "o=CURRENT_REVISION&o=CURRENT_COMMIT&o=MESSAGES&o=DETAILED_ACCOUNTS"
+# In a claim's commit message: its first, empty patch set says what it is (unnoted_claim).
+CLAIM_BODY = "the writer's change will replace this empty patch set"
 
 
 def open_changes(cfg: dict, env: dict) -> list[dict]:
@@ -297,9 +318,9 @@ class Claim:
                     return
                 try:
                     self.note(changelog.MORE_TIME, f"Need more time on {self.what} ({number} of {times}).")
-                    log(f"  (Asked for more time on {self.what}: {number} of {times}.)")
+                    log(f"Asked for more time on {self.what}, on change {self.number}: {number} of {times}.")
                 except (OSError, ValueError) as error:
-                    log(f"  (Couldn't ask for more time on {self.what}: {error})")
+                    log(f"Couldn't ask for more time on {self.what}: {error}")
 
         threading.Thread(target=beat, daemon=True).start()
 
@@ -351,8 +372,8 @@ def claim_item(cfg: dict, env: dict, reviewer_cfg: dict, kind: str, item_id: str
     single = kind in changelog.SINGLE_ITEMS        # the version bump: one of it, nothing to name
     working_on = changelog.describe(item) if single else f"{word} {item_id}"
     # The commit message names the item as the real change will (Task: question / Question: id, and so on).
-    message = (f"Working on {working_on}: {title}"[:200] + f"\n\nA claim on the {word}: the writer's change "
-               f"will replace this empty patch set.\n\nTask: {kind}" + ("" if single else f"\n{kind.capitalize()}: {item_id}"))
+    message = (f"Working on {working_on}: {title}"[:200] + f"\n\nA claim on the {word}: {CLAIM_BODY}.\n\nTask: {kind}"
+               + ("" if single else f"\n{kind.capitalize()}: {item_id}"))
     try:
         change = gerrit_request(cfg, env, "changes/", {"project": core["project"], "branch": core["branch"],
                                                        "subject": message, "work_in_progress": True})
@@ -360,11 +381,17 @@ def claim_item(cfg: dict, env: dict, reviewer_cfg: dict, kind: str, item_id: str
         raise Unreachable(f"Couldn't claim {changelog.describe(item)} on {core['url']} ({error}).") from None
     claim = Claim(cfg, env, reviewer_cfg, change, item, new=True)
     hours = float(claim.rules["hours"])
-    claim.note(changelog.CLAIM, f"Working on {working_on}. No other writer works on it while this change is "
-                                f"open. The claim lasts until {changelog.when(time.time() + hours * 3600)}, and the "
-                                f"writer may ask for more time {claim.rules['more_time']:g} times.")
-    # Someone may have claimed it at the same moment: the change opened first holds it.
-    first = changelog.holders(open_changes(cfg, env), item, besides=change)
+    try:
+        # The note is what makes the change a claim (changelog.is_claim): until it's there, nothing (no writer, the
+        # reviewer, the Arena) knows the change is one, so it would hold the item with no deadline.
+        claim.note(changelog.CLAIM, f"Working on {working_on}. No other writer works on it while this change is "
+                                    f"open. The claim lasts until {changelog.when(time.time() + hours * 3600)}, and "
+                                    f"the writer may ask for more time {claim.rules['more_time']:g} times.")
+        # Someone may have claimed it at the same moment: the change opened first holds it.
+        first = changelog.holders(open_changes(cfg, env), item, besides=change)
+    except BaseException:   # the Core not answering, Ctrl-C: give the change back rather than leave it so
+        claim.release("the writer couldn't finish claiming it.")
+        raise
     if first:
         claim.release(f"{changelog.holder(first[0])} claimed it first, in change {first[0]['_number']}.")
         return None
@@ -410,10 +437,10 @@ class Watcher:
                                                f"({number} of {times}): the "
                                                "writer is finishing another change first, then revises this one.",
                                     "tag": changelog.MORE_TIME, "notify": "NONE"})
-                    log(f"  (Asked for more time on change {change['_number']}, sent back while the writer is busy: "
-                        f"{number} of {times}.)")
+                    log(f"Asked for more time on change {change['_number']}, sent back while the writer is busy: "
+                        f"{number} of {times}.")
                 except (OSError, ValueError) as error:
-                    log(f"  (Couldn't ask for more time on change {change['_number']}: {error})")
+                    log(f"Couldn't ask for more time on change {change['_number']}: {error}")
 
 
 def find_revision(cfg: dict, env: dict, tasks: dict, number: int | None = None, come_back: bool = True) -> dict | None:
@@ -509,7 +536,7 @@ def first_revisable(candidates: list[dict], tasks: dict, me: int, number: int | 
 
 def change_size(workspace: Workspace, base: str, may_change) -> tuple[int, int]:
     """Lines a change adds and deletes since `base`, in the files it would upload, not counting the
-    scratchpad (the writers' notes). `check` reports it; about 500 added is the rough upper limit."""
+    scratchpad (the writers' notes). `CI-check` reports it; about 500 added is the rough upper limit."""
     changed, deleted = workspace.changes(base)
     files = [path for path in changed + deleted if may_change(path) and not path.endswith("Scratchpad.md")]
     return workspace.line_counts(base, files)
@@ -642,7 +669,7 @@ def up_to_date_note(branch: str, conflicts: list[str], resolved: bool) -> str:
     return note + (f"These files conflict: {', '.join(conflicts)}. Each conflicting part is marked in the file, "
                    f"`<<<<<<<` to `=======` being the latest `{branch}` (what others merged since) and `=======` to "
                    f"`>>>>>>>` this change. Resolve every one, keeping what both sides meant, and remove the markers: "
-                   "`check` fails while any are left. If the conflicts show that the latest "
+                   "`CI-check` fails while any are left. If the conflicts show that the latest "
                    f"`{branch}` already does much of what this change did, or makes it pointless, call `abandon` "
                    "instead of submit, saying why.")
 
@@ -758,23 +785,37 @@ def load_env(agent: str) -> dict[str, str]:
     return env
 
 
-def choose_agent(asked: str | None, cfg: dict) -> str:
-    """Which backend runs the agent (agents/): --agent, or [agent] backend in writer.toml. "auto" is
-    Claude Code when it is signed in, otherwise your Anthropic API key."""
+def auto_problem(name: str, cfg: dict) -> str | None:
+    """What stops `name` (claude, codex or api) running the agent when none is named, or None."""
+    if name == "claude":
+        status = agents.backend("claude").login_status()
+        return "it isn't installed" if status is None else \
+            None if status.get("loggedIn") else "it's installed but not signed in"
+    if name == "codex":
+        if not shutil.which("codex"):
+            return "it isn't installed"
+        problem = agents.backend("codex").problem(cfg)
+        return problem and problem.rstrip(".")
+    return None if (SECRETS / "anthropic-api-key").is_file() else "none is stored"
+
+
+def choose_agent(asked: str | None, cfg: dict, reviewing: str | None = None) -> str:
+    """Which backend runs the agent (agents/): --agent, or [agent] backend in writer.toml. "auto" is the first
+    of Claude Code, Codex and your Anthropic API key that is ready (agents/choice.py), saying so if it isn't
+    Claude Code; with none ready, it stops and says how to run each. For reviewing (`reviewing`: the command,
+    review or write-review), the same three, which run the reviewer servers' own models (review.py)."""
     agent = asked or cfg["agent"].get("backend", "auto")
     if agent == "auto":
-        status = agents.backend("claude").login_status()
-        if status and status.get("loggedIn"):
-            return "claude"
-        if (SECRETS / "anthropic-api-key").is_file():
-            return "api"
-        if status is None:
-            raise SystemExit("Install Claude Code (https://claude.com/claude-code) and sign in with "
-                             "`claude auth login` to use your Claude subscription, or store an API key "
-                             "with ./Writer/setup --api, or choose another with --agent "
-                             "(codex, ollama, openai, opencode; see writer.toml).")
-        raise SystemExit("Claude Code isn't signed in. Run `claude auth login`, or store an API key with "
-                         "./Writer/setup --api.")
+        found: dict[str, str] = {}
+        for name in choice.REVIEWING if reviewing else choice.WRITING:
+            problem = auto_problem(name, cfg)
+            if problem is None:
+                if found:
+                    log(" and ".join(f"{SHORT_NAME[n]} isn't ready ({why})" for n, why in found.items())
+                        + f", so this uses {choice.WHAT[name]}.")
+                return name
+            found[name] = problem
+        raise SystemExit(choice.none_ready(found, reviewing))
     if agent not in agents.NAMES:
         raise SystemExit(f"Unknown agent `{agent}`: use {', '.join(agents.NAMES)}.")
     if agent != "claude":            # Claude Code says itself what is missing when it runs
@@ -782,6 +823,9 @@ def choose_agent(asked: str | None, cfg: dict) -> str:
         if problem:
             raise SystemExit(problem)
     return agent
+
+
+SHORT_NAME = {"claude": "Claude Code", "codex": "Codex", "api": "an Anthropic API key"}
 
 
 def set_model(cfg: dict, agent: str, model: str) -> None:
@@ -825,7 +869,8 @@ CARRY_ON = """## Carrying on
 
 You have already worked on this change: the project folder holds your work so far, and \
 `<review_feedback>` says why it doesn't pass yet, from the same checks the reviewers run. Don't \
-start again. Read what's there, fix every point, run `check` and `review` until both pass, then \
+start again. Read what's there, fix every point, then call `review` until it passes and run `CI-check` until it \
+passes, in that order, then \
 submit. Your title and description describe the whole change as it now stands."""
 
 
@@ -863,6 +908,91 @@ def ci_fingerprint(ci_input: Path, scripts: Path, *settings: object) -> str:
             digest.update(os.readlink(path).encode() if path.is_symlink() else path.read_bytes())
             digest.update(b"\0")
     return digest.hexdigest()
+
+
+def doesnt_build(sandbox) -> str | None:
+    """Before the agent's `review`: if the change doesn't build, what to tell it instead of reviewing (a review of
+    a change that doesn't build isn't worth one, and it doesn't use one up); None if it builds."""
+    built = sandbox.run("lake build")
+    if built.passed:
+        return None
+    log("  Review: not run, since the change doesn't build.")
+    return ("Not reviewed, since the change doesn't build (this didn't count as one of your reviews). Fix what "
+            "`lake build` reports, then call `review` again.\n\n" + build_errors(built.output))
+
+
+def build_errors(output: str, limit: int = 60) -> str:
+    """What a failed `lake build` says that matters: its error lines and the line after each, or else its end."""
+    lines = output.splitlines()
+    picked = [i for i, line in enumerate(lines) if "error" in line.lower()]
+    keep = sorted({j for i in picked for j in (i, i + 1) if j < len(lines)})
+    shown = [lines[j] for j in keep] if keep else lines[-limit:]
+    return "\n".join(shown[:limit]) + (f"\n… ({len(shown) - limit} more lines)" if len(shown) > limit else "")
+
+
+class CIProgress:
+    """A CI run's progress, as it goes: a line as each script (and the build) ends, saying whether it passed and
+    how long it took, and, while one runs long (the build, the question evidence's kernel check), a line each
+    minute saying it's still running."""
+
+    EVERY = 60
+
+    def __init__(self, log, clock=time.monotonic, tick: float = 5.0):
+        self.log, self.clock = log, clock
+        self.current: tuple[str, int, int, float] | None = None
+        self.said_minutes = 0
+        self._stop = threading.Event()
+        if tick:
+            threading.Thread(target=self._ticks, args=(tick,), daemon=True).start()
+
+    def __call__(self, name: str, number: int, total: int, result=None) -> None:
+        if result is None:
+            self.current, self.said_minutes = (name, number, total, self.clock()), 0
+            return
+        took = clock_text(self.clock() - self.current[3]) if self.current else "?"
+        self.current = None
+        verdict = "passed" if result.passed else f"FAILED (exit code {result.code})"
+        self.log(f"    CI {number}/{total} {name}: {verdict} in {took}")
+
+    def tick(self) -> None:
+        current = self.current
+        if current:
+            minutes = int(self.clock() - current[3]) // self.EVERY
+            if minutes > self.said_minutes:
+                self.said_minutes = minutes
+                self.log(f"    CI {current[1]}/{current[2]} {current[0]}: still running ({minutes}:00)")
+
+    def _ticks(self, every: float) -> None:
+        while not self._stop.wait(every):
+            self.tick()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+def ci_in_order(run, failing: set[str], full: bool, scripts: set[str]) -> tuple[list, str]:
+    """The CI runs for one `CI-check`, in order. `run(only)` runs the static security checks, the build and the
+    scripts in `only` (None: all of them); `failing` is what failed after the build in the last full run, and
+    `scripts` every script after the build. Returns (results, how): "all" when every script has run on these
+    files, "failing" when only what failed last time did, after the build, as asked (not `full`), or because it
+    still fails: nothing slow runs while that's so. With nothing failing, or nothing known, it runs everything."""
+    if not failing:
+        return run(None), "all"
+    first = run(set(failing))
+    if not full or not all(result.passed for _, result in first):
+        return first, "failing"
+    # What failed passes now: the rest, on the same files; those that just passed aren't run again.
+    rest = scripts - set(failing)
+    later = run(rest) if rest else [step for step in first if step[0] not in failing]
+    return later + [step for step in first if step[0] in failing], "all"
+
+
+def failing_after_build(results) -> set[str]:
+    """The scripts after the build that failed in a full CI run. Empty if the static security checks or the build
+    failed: then none of them ran, and the next run must be a full one."""
+    if not any(name == "build" and result.passed for name, result in results):
+        return set()
+    return {name for name, result in results if not result.passed and name != "build" and not name.startswith("0")}
 
 
 def ci_report(results) -> tuple[bool, str]:
@@ -953,6 +1083,12 @@ def main() -> int:
         return 0
     if args.task == "doctor":
         return doctor(cfg, args.agent)
+    # The output of work and review as numbered steps; write-review's own few lines are plain (its two halves,
+    # a work and a review, number theirs), as are the listings and doctor.
+    if args.task == "review" and not args.public_key:
+        OUTPUT["timeline"] = Timeline("reviewer", "⟨⟩", write=_print)
+    elif args.task not in ("list", "questions", "directions", "papers", "doctor", "review", "write-review"):
+        OUTPUT["timeline"] = Timeline("writer", write=_print)
     if args.task in ("review", "write-review"):
         import review   # here: it loads the reviewer's desk.py, which only these commands need
         login = read_settings().get("GERRIT_USER")   # your Gerrit username is your GitHub login
@@ -962,7 +1098,7 @@ def main() -> int:
             raise SystemExit("--capacity is from 1 to 4.")
         if any(n is not None and n < 1 for n in (args.max_per_hour, args.max_per_day)):
             raise SystemExit("--max-per-hour and --max-per-day are at least 1.")
-        backend = choose_agent(args.agent, cfg)
+        backend = choose_agent(args.agent, cfg, reviewing=args.task)
         limits = review.Limits(args.max_per_hour, args.max_per_day, path=DATA / "reviews-done.json")
         if args.for_write_review:
             # write-review's reviewer half, in a process of its own: write-review holds the lock, and asks it to
@@ -981,7 +1117,8 @@ def main() -> int:
         for option in ("--max-per-hour", "--max-per-day"):
             passed = strip_option(passed, option)
         passed = [a for a in passed if a != "--self-review-only"]   # write-review reviews only its own anyway
-        return review.write_and_review(passed, cfg, reviewer_cfg, backend, args.capacity, log, login=login)
+        return review.write_and_review(passed, cfg, reviewer_cfg, backend, args.capacity, log, login=login,
+                                       per_hour=args.max_per_hour, per_day=args.max_per_day)
     if args.task == "work":
         return work(args, cfg, reviewer_cfg, tasks, project_url)
     if args.loop or args.work_task or args.change:
@@ -1005,6 +1142,9 @@ def strip_option(argv: list[str], name: str) -> list[str]:
 def run_round(args, task_id: str, yes: bool, cfg: dict, reviewer_cfg: dict, tasks: dict, project_url: str) -> int:
     """Make one change: 0 if it was uploaded (or left for you with --no-upload), 1 if not."""
     core = cfg["core"]
+    if OUTPUT["timeline"]:
+        OUTPUT["timeline"].restart()
+        log("A new round of work. Its steps are numbered from 1, with the time since the round began.")
     if task_id == "auto":   # chosen once the latest code is in, unless an option settles it
         task_id = next((kind for kind in ("question", "direction", "paper") if getattr(args, kind)), "auto")
     if getattr(args, "change", None):
@@ -1194,31 +1334,60 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
     except DependencyError as error:
         raise SystemExit(f"The project's dependency files aren't allowed: {error}") from None
 
-    passed_ci = {"fingerprint": None}   # the last run that passed, which a run on the very same files would repeat
+    passed_ci = {"fingerprint": None, "failing": set()}   # the last run that passed, which a run on the very same files would repeat
 
-    def check() -> str:
+    def check(full: bool = True) -> str:
+        """The reviewers' CI on the change. `full=False` (the agent's `CI-check` while it fixes things): after a full run
+        that found failing scripts, only those again, with the static security checks and the build; otherwise,
+        and with `full`, everything. A full run after one that found failing scripts runs those first, and the rest
+        only once they pass: nothing slow runs while what failed still fails. Only a full run that passes counts."""
         workspace.prepare_ci_input(base, DATA / "ci-input", task_id)
         marked = workspace.marked(conflicts) if conflicts else []
         fingerprint = ci_fingerprint(DATA / "ci-input", CI_SCRIPTS, sandbox.deps_volume,
                                      reviewer_cfg["ci"]["build_command"])
         if fingerprint == passed_ci["fingerprint"] and not marked:
-            # The agent's last `check` passed on exactly these files: a run now could only say the same, and the
+            # The agent's last `CI-check` passed on exactly these files: a run now could only say the same, and the
             # build and the question evidence check can take minutes.
             log("    CI: every check already passed on exactly these files; not running them again.")
             return passed_ci["report"]
-        started = time.monotonic()
+        failing = set(passed_ci["failing"])
 
-        def progress(name: str, number: int, total: int) -> None:
-            # Some take minutes (the build, the question evidence's kernel check) and print nothing till they end.
-            minutes, seconds = divmod(int(time.monotonic() - started), 60)
-            log(f"    CI {number}/{total} ({minutes}:{seconds:02d}): {name}")
-        passed, report = ci_report(sandbox.run_ci(reviewer_cfg["ci"]["build_command"], DATA / "ci-input", progress))
+        def run(only: set[str] | None) -> list:
+            progress = CIProgress(log)
+            try:
+                return sandbox.run_ci(reviewer_cfg["ci"]["build_command"], DATA / "ci-input", progress, only=only)
+            finally:
+                progress.stop()
+
+        def conflict_note(report: str) -> str:
+            return (f"These files still hold conflict markers (<<<<<<< and >>>>>>>): {', '.join(marked)}. "
+                    f"Resolve them.\n\n{report}") if marked else report
+
+        names = ", ".join(sorted(failing))
+        if failing:
+            log(f"    CI: first what failed in the last full run ({names}), with the static security checks and "
+                "the build" + (", then, once those pass, everything else." if full else "."))
+        scripts = {path.name for path in CI_SCRIPTS.iterdir()
+                   if path.is_file() and os.access(path, os.X_OK) and not path.name.startswith("0")}
+        results, how = ci_in_order(run, failing, full, scripts)
+        passed, report = ci_report(results)
+        if how == "all":
+            passed_ci["failing"] = failing_after_build(results)
+            if passed and not marked:
+                passed_ci.update(fingerprint=fingerprint, report="All checks passed.\n\n" + report)
+            return conflict_note(("All checks passed.\n\n" if passed and not marked else "Some checks failed.\n\n")
+                                 + report)
+        if failing_after_build(results) or passed:
+            passed_ci["failing"] = failing_after_build(results)   # the build passed: what still fails
         if passed and not marked:
-            passed_ci.update(fingerprint=fingerprint, report="All checks passed.\n\n" + report)
-        if marked:
-            report = (f"These files still hold conflict markers (<<<<<<< and >>>>>>>): {', '.join(marked)}. "
-                      f"Resolve them.\n\n{report}")
-        return ("All checks passed.\n\n" if passed and not marked else "Some checks failed.\n\n") + report
+            return conflict_note(f"These now pass: only what failed in the last full run ({names}) was run again, "
+                                 "with the static security checks and the build. When you think the change is ready, "
+                                 "run `CI-check` with full=true, which runs the rest too, as the reviewers do.\n\n"
+                                 + report)
+        return conflict_note(f"Some still fail: what failed in the last full run ({names}) was run again first, with "
+                             "the static security checks and the build" + (
+                                 ", and still fails, so nothing else was run. Fix it, then run `CI-check` again"
+                                 if full else "") + ".\n\n" + report)
 
     # 3. The agent.
     prompt_path = (WRITER / task.get("prompt", "")).resolve() if task.get("prompt") else None
@@ -1320,6 +1489,9 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
             direction=direction[1] if direction else None, paper=paper[1] if paper else None)
 
     def review(title: str, description: str) -> str:
+        broken = doesnt_build(sandbox)
+        if broken:
+            return broken
         if reviews["rounds"] >= reviews["max"]:
             return (f"You have used all {reviews['max']} reviews. Submit now, saying in the description what "
                     "the last review asked for that is still left. The writer reviews the final change once "
@@ -1349,12 +1521,13 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
                    f"Working again on {claim.what}, {on}. The claim lasts "
                    f"until {changelog.when(time.time() + float(claim.rules['hours']) * 3600)}.",
                    work_in_progress=True)
+        log(f"Noted on change {claim.number} that the writer is working on {claim.what} again, {on}.")
     if claim:
         claim.keep_alive()
 
     def upload(files: list[str], message: str) -> int:
         """7. Upload for review: a new change, or a new patch set of the change being revised."""
-        log(f"\n{'=' * 72}\n{message}\n{'=' * 72}\nFiles:\n  " + "\n  ".join(files))
+        log("The change, for review:\n\n" + message.strip() + "\n\nFiles:\n  " + "\n  ".join(files))
         if args.no_upload:
             log(f"\nNot uploaded (--no-upload). The change is in {workspace.root}.")
             return 0
@@ -1383,7 +1556,7 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
             f"\nUploaded as a new patch set of change {revision['_number']}, for review.")
         for line in output.splitlines():
             if "http" in line:
-                log(line.removeprefix("remote:").strip())
+                log("  " + line.removeprefix("remote:").strip())
         return 0
 
     def abandon(why: str, code: int) -> int:
@@ -1425,7 +1598,7 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
             return upload(files, revision["revisions"][revision["current_revision"]]["commit"]["message"])
         feedback += (f"\n\nOn the latest `{core['branch']}`, the change no longer passes the CI checks. Fix that; "
                      f"what they found:\n\n{report}")
-    attempt, best, stalled, all_steps = 0, None, 0, 0
+    attempt, best, stalled = 0, None, 0
     current_prompt, current_feedback = task_prompt, feedback
     stall_limit = cfg.get("review", {}).get("stall_limit", 3)
     while True:
@@ -1434,19 +1607,14 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
                                current_feedback, scratchpad)
         ctx.submission = None
         reviews["rounds"] = 0
-        log(f"\n── Attempt 1: the agent starts on task `{task_id}`. Each step it takes is numbered, with the time "
-            "since the attempt began. ──\n" if attempt == 1 else
-            f"\n── Attempt {attempt}: the agent carries on with the same change, fixing what the checks found. ──\n")
-        ctx.steps = Steps(log)
-        try:
-            submission = agents.backend(agent).run(cfg, system, args.note, ctx, make_tools(ctx), document)
-        finally:
-            all_steps += ctx.steps.count
-        log(f"\nAttempt {attempt} done: {ctx.steps.summary()}"
-            + (f"; {all_steps} steps in all attempts." if attempt > 1 else ".")
-            + (" The agent submitted its change." if submission and not submission.get("abandon") else ""))
+        if attempt == 1:
+            log(f"The agent starts on task `{task_id}`.")
+        ctx.steps = Steps(OUTPUT["timeline"] or log)
+        submission = agents.backend(agent).run(cfg, system, args.note, ctx, make_tools(ctx), document)
+        if submission and not submission.get("abandon"):
+            log(f"The agent submitted its change{' again' if attempt > 1 else ''}, after {ctx.steps.summary()}.")
         if submission is None:
-            log("\nThe agent stopped without submitting a change. Nothing was uploaded.")
+            log(f"The agent stopped without submitting a change, after {ctx.steps.summary()}. Nothing was uploaded.")
             if revision and not args.no_upload and \
                     stopped_again(revision["current_revision"]) >= STOPS_BEFORE_GIVING_UP:
                 return abandon(f"the agent stopped without revising it, {STOPS_BEFORE_GIVING_UP} times", 1)
@@ -1470,9 +1638,9 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
 
         # The reviewers' CI, then their AI checks. As on the reviewers, every handbook page must score 5
         # and the security check must pass.
-        log("\nRunning the reviewers' CI checks on the change.")
+        log("Running the reviewers' CI checks on the change.")
         report = check()
-        log(report)
+        log(report if not report.startswith("All checks passed") else report.splitlines()[0])
         if not report.startswith("All checks passed"):
             what, distance, findings, still = "CI", 10_000, report, "the CI checks fail"
         else:
@@ -1504,7 +1672,8 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
             log(f"\n{stall_limit} attempts in a row haven't brought the change closer to passing, so the writer "
                 f"stops working on it and uploads it as it stands, so the work isn't lost. Still to do: {still}.")
             break
-        log(f"\nThe change doesn't pass {what} yet, so the agent carries on with what it found.")
+        log(f"The change doesn't pass {what} yet, so the agent goes back to it with what {what} found "
+            f"(its go {attempt + 1} at the change).")
         current_prompt = task_prompt + "\n\n" + CARRY_ON
         current_feedback = (f"Your change doesn't pass {what} yet. What it found:\n\n{findings}"
                             + (f"\n\nThe earlier review on Gerrit that this revision started from:\n\n{feedback}"
@@ -1653,10 +1822,20 @@ def focus(args) -> tuple[str, str] | None:
                 None)
 
 
+def unnoted_claim(change: dict) -> bool:
+    """A claim whose note never got posted (a run stopped, or the Core didn't answer, between opening it and saying
+    it's a claim): still work in progress, on its first, empty patch set, with the claim's commit message. Nothing
+    was uploaded on it, and without the note it would never lapse."""
+    return bool(change.get("work_in_progress")) and not changelog.is_claim(change) \
+        and changelog.current_patch_set(change) == 1 and CLAIM_BODY in changelog.commit_message(change)
+
+
 def leftover(change: dict, reviewer_cfg: dict) -> str | None:
     """Whether your open change is left over from a run that stopped part-way: "claim" for a claim whose
     change was never opened for review (nothing was uploaded), "revision" for a revision that stopped before
     uploading (still marked work in progress), or None."""
+    if unnoted_claim(change):
+        return "claim"
     state = changelog.claim_state(change, reviewer_cfg, time.time())
     if not state or state["state"] != "working":
         return None

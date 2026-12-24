@@ -33,7 +33,11 @@ GIT_SAFETY = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
               "-c", "credential.helper=",
               # Never look into a repository inside the workspace (it would run with that one's settings).
               "-c", "diff.ignoreSubmodules=all", "-c", "submodule.recurse=false",
-              "-c", "status.submoduleSummary=false"]
+              "-c", "status.submoduleSummary=false",
+              # Over HTTP/2, a push bigger than git's upload buffer (1 MB) reaches the Core's Gerrit with git's
+              # chunked framing still in it, and Gerrit fails it ("RPC failed; HTTP 500"; "Invalid packet line
+              # header" in Gerrit's log). Over HTTP/1.1 chunked uploads work, at any size.
+              "-c", "http.version=HTTP/1.1"]
 # The git commands that read the work tree: before each, any `.git` planted in the workspace is removed.
 WORK_TREE_COMMANDS = {"add", "checkout", "cherry-pick", "clean", "commit", "diff", "ls-files", "reset", "status"}
 GITLINK = "160000"   # the mode git gives a repository inside the work tree (a submodule)
@@ -353,6 +357,13 @@ class Workspace:
     def push(self, url: str, user: str, password_file: Path, branch: str, ready: bool = False) -> str:
         """Upload HEAD for review (`ready`: also mark a work-in-progress change ready for review).
         The password reaches git through a helper, never a command line."""
+        # The branch as it is now, first: git leaves out of the upload only what it knows the Core has, from the
+        # branch's latest commit. If that commit merged while the agent worked and git doesn't have it, the upload
+        # would carry the project's whole history (over 1 MB by now) instead of just the change. Best effort.
+        try:
+            self.git("fetch", "-q", "--no-tags", url, f"+refs/heads/{branch}:refs/remotes/core/{branch}")
+        except (RuntimeError, subprocess.SubprocessError, OSError):
+            pass
         askpass = self.data / "askpass.sh"
         askpass.write_text(f'#!/bin/sh\ncat "{password_file}"\n')
         askpass.chmod(0o700)

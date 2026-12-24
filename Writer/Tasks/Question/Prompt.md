@@ -27,7 +27,7 @@ The files in `Questions/` aren't part of the library, so `lake build` doesn't co
 3. **Do it**, to the standard of the Code handbook, and of the Evidence handbook for the question's files.
 4. **Update `Basic.md`** if your Lean changes what is shown about the question, so it describes exactly that Lean.
 5. **Bring `Scratchpad.md` up to date**: record what this change did as done and take it out of the plan's steps still to do, then what you learned, what didn't work, and the next steps, including anything you left out to keep this change within about 500 lines. Nothing this change did may still be listed as to do. Always do this, even when the step didn't work out. Keep it short and current: replace what is out of date rather than adding to it. If `Basic.md` still has a Status section or other notes from before this rule, move them here.
-6. **Check.** Run `check`, and compile the question's Lean files as above.
+6. **Review, then CI.** Once it builds, call `review` until every page scores 5, then run `CI-check`, and compile the question's Lean files as above.
 
 A change that only changes Markdown fails CI, with one exception: updating `Basic.md` to describe Lean that already exists, for example once the library gives the answer.
 

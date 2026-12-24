@@ -48,4 +48,4 @@ Don't change the meaning of what is shown, and don't add new claims: this tidies
 
 ### Before you submit
 
-Run `check` and fix everything it reports. In the description, list what you deleted, rewritten, moved and tidied (for evidence: what moved to the scratchpad, and what was corrected or removed in `Basic.md`). Give the reason for each, with the checklist level or handbook section behind it, and say whether any statement's meaning changed.
+Once it builds, call `review` until every page scores 5, then run `CI-check` and fix everything it reports. In the description, list what you deleted, rewritten, moved and tidied (for evidence: what moved to the scratchpad, and what was corrected or removed in `Basic.md`). Give the reason for each, with the checklist level or handbook section behind it, and say whether any statement's meaning changed.

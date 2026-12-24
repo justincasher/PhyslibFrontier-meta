@@ -149,6 +149,39 @@ class TheReviewer(unittest.TestCase):
         self.assertIn("offline", calls)
         self.assertNotIn("take", calls)       # took nothing new once a newer version was out
 
+    def test_a_review_under_way_is_answered_before_it_goes_offline(self):
+        # Going offline gives back the jobs a computer holds: done first, the answer would be refused and the
+        # server would review the change itself.
+        calls = []
+        job = {"id": "job-1", "fingerprint": "f", "payload": {"change_number": 324, "patch_set": 2}}
+
+        class Client:
+            def call(self, path, body=None):
+                calls.append(path)
+                return {"job": job} if path == "take" and calls.count("take") == 1 else {}
+
+        def review_it(*args):
+            import time
+            time.sleep(0.3)   # still under way when the newer version is noticed
+            return {"version": "v" * 24, "security": {"decision": "pass", "reason": ""}, "pages": {}}
+        folder = Path(tempfile.mkdtemp())
+        with mock.patch.multiple(review, out_of_date=mock.Mock(return_value=None),
+                                 ready=mock.Mock(return_value=(Client(), {"login": "alice"})),
+                                 signing_key=mock.Mock(), sign=mock.Mock(return_value="sig"),
+                                 answer_for=mock.Mock(side_effect=review_it), SIGNED=folder / "signed.json",
+                                 UP_TO_DATE_SECONDS=0, TAKE_EVERY_SECONDS=0.01), \
+                mock.patch.object(review.desk, "review_version", return_value="v" * 24), \
+                mock.patch.object(review.desk, "fingerprint", return_value="f"), \
+                mock.patch.object(review.local_review, "LocalReview"), \
+                mock.patch.object(selfupdate, "can_update", return_value=True), \
+                mock.patch.object(selfupdate, "behind", side_effect=[False] + [True] * 100), \
+                mock.patch.object(selfupdate, "restart", return_value=selfupdate.UPDATE_EXIT):
+            code = review.run({"arena": {"url": "https://arena"}}, {"ai": {"model": "m"}}, "claude", 1,
+                              lambda text: None)
+        self.assertEqual(code, selfupdate.UPDATE_EXIT)
+        self.assertIn("answer", calls)
+        self.assertLess(calls.index("answer"), calls.index("offline"), calls)
+
     def test_the_limits_hold_across_starting_again(self):
         path = Path(tempfile.mkdtemp()) / "reviews-done.json"
         now = [1000.0]

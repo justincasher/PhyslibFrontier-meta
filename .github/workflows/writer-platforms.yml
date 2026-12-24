@@ -1,0 +1,51 @@
+# The writer runs on contributors' own computers, so it is checked on theirs too: macOS, and Windows, where it runs
+# inside WSL. (Linux is in server-scripts.yml.) On each: the writer's tests, and the physlib-frontier launcher
+# installed from this change (.github/scripts/writer-platform-check).
+name: Writer on macOS and Windows
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    # Intel: GitHub's Apple-silicon Macs are often too busy to take the job at all (it waited, then was cancelled);
+    # the writer is plain Python, so this tests the same thing. GitHub supports this runner until August 2027.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: The writer's tests and the launcher
+        run: .github/scripts/writer-platform-check
+
+  windows-wsl:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: wsl-bash {0}
+    steps:
+      - name: Keep the files as they are in git (no CRLF)
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4   # v7.2.0
+        with:
+          distribution: Ubuntu-24.04
+          additional-packages: git python3 python3-venv
+      - name: The writer's tests and the launcher, in WSL's own file system, as a contributor would have it
+        run: |
+          git config --global --add safe.directory '*'
+          git clone --quiet --no-checkout "$(pwd)" ~/PhyslibFrontier-meta
+          git -C ~/PhyslibFrontier-meta checkout --quiet "$(git rev-parse HEAD)"
+          cd ~/PhyslibFrontier-meta
+          .github/scripts/writer-platform-check

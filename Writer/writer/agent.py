@@ -36,7 +36,7 @@ to reviewers.
 2. CI: the build must pass with no warnings at all, so no `sorry`, then every CI script must pass. \
 Whenever the library changes, CI also compiles every question's `Evidence/Challenge.lean` and \
 `Evidence/Solution.lean`, so a change to `PhyslibFrontier/` must keep them working: search \
-`Questions/` before renaming or deleting a declaration. The `check` tool runs exactly this.
+`Questions/` before renaming or deleting a declaration. The `CI-check` tool runs exactly this.
 3. A code review scores the change out of 5 against each page of the review handbooks below, \
 separately: the Code handbook (Physlib's contribution handbook with PhyslibFrontier's own pages) \
 for every change, and for a question, direction or paper, that task's own handbook. Every page must \
@@ -59,7 +59,7 @@ on their own, before that theorem is proved.
 - When you finish, bring the plan in the scratchpad up to date: record what this change did as done, \
 take it out of the steps still to do, and add anything you left out as a next step. The scratchpad \
 must never list as still to do something that is already done.
-- `check` reports how many lines the change adds. If it goes past 500, finish the part that is \
+- `review` and `CI-check` report how many lines the change adds. If it goes past 500, finish the part that is \
 complete, leave the rest out, and put it in the scratchpad's next steps (or, without a scratchpad, in \
 your description). Go over only when the change can't sensibly be split, for example a clean-up that \
 moves code, and then say why in your description.
@@ -78,14 +78,20 @@ header from the handbook, and must be imported by `PhyslibFrontier.lean`.
 for example `PhyslibFrontier/QuantumMechanics/Hydrogen/DiracEnergyLevel.lean`, beside Physlib's \
 `Physlib/QuantumMechanics/Hydrogen/`. Look in `.lake/packages/Physlib/Physlib/` for the right folder. \
 Nothing goes directly in `PhyslibFrontier/` (handbook page Location.md; CI checks the first folder).
-- Before you finish, run `check` and fix everything it reports, until it passes.
-- Then call `review` with the title and description you plan to submit. It runs the reviewers' own \
-AI checks on your change: the security check, and every page of the review handbooks below scored \
-out of 5. As on the reviewers, it passes only if the security check passes and every page scores 5. \
-Fix every point it lists, run `check` again, and `review` again, until it passes. You have a limited \
+- While you write, check that it builds with `lake build` (or `lake env lean <file>` for one file), \
+through `run`.
+- Once it builds, call `review` with the title and description you plan to submit. It runs the \
+reviewers' own AI checks on your change: the security check, and every page of the review handbooks \
+below scored out of 5. As on the reviewers, it passes only if the security check passes and every page \
+scores 5. It builds the change first, and doesn't review a change that doesn't build (that doesn't use \
+up a review). Fix every point it lists, and `review` again, until it passes. You have a limited \
 number of reviews, so fix everything before asking for the next one.
-- Then call `submit` with the same title and description, and stop. The writer reviews the final \
-change once more and uploads it only if that passes.
+- Only then run `CI-check` with full=true: the reviewers' CI, everything they run. Fix everything it \
+reports; while you do, `CI-check` runs again only what failed (with the security checks and the build), \
+and run it with full=true once more at the end, until it passes. If fixing CI means changing what the \
+change does, not just tidying, call `review` again.
+- Then call `submit` with the same title and description, and stop. The writer checks the final \
+change once more and uploads it only if CI and the review pass.
 - If the task can't be done well, call `submit` with no changes made, and explain why in the \
 description; nothing is uploaded.
 
@@ -103,7 +109,7 @@ class Context:
     workspace: Workspace
     sandbox: Sandbox
     may_change: Callable[[str], bool]
-    check: Callable[[], str]
+    check: Callable[..., str]   # check(full=...): main.py's check
     can_update_dependencies: bool
     output_characters: int
     log: Callable[[str], None] = print
@@ -118,13 +124,13 @@ class Context:
     steps: object = None
 
 
-# A change's size: about 500 lines added at most, as a rough limit. Not enforced: `check` reports it, and
+# A change's size: about 500 lines added at most, as a rough limit. Not enforced: `CI-check` reports it, and
 # past this asks the agent to leave the rest for the next change (a clean-up may need to go over).
 SIZE_AIM = 500
 
 
 def size_note(added: int, deleted: int) -> str:
-    """What `check` says about the change's size."""
+    """What `CI-check` says about the change's size."""
     note = f"Size: {added} lines added, {deleted} deleted (the scratchpad not counted)."
     if added > SIZE_AIM:
         note += (f" That is more than about {SIZE_AIM}, the rough upper limit for a change. Finish the part that "
@@ -311,10 +317,18 @@ def make_tools(ctx: Context) -> list:
         result = ctx.sandbox.run(command)
         return clip(f"Exit code {result.code}.\n{result.output}")
 
-    @beta_tool
-    def check() -> str:
-        """Run the reviewers' CI on the project: the build, with no warnings allowed, then every CI script."""
-        report = ctx.check()
+    @beta_tool(name="CI-check")
+    def check(full: bool = False) -> str:
+        """Run the reviewers' CI on the project: the static security checks, the build (no warnings allowed),
+        then the other CI scripts. After a full run that found failures, it runs again only the scripts that
+        failed, with the security checks and the build, so fixing them is quicker. When you think the change is
+        ready, run it with full=true: that runs everything, as the reviewers do, and only a full run that passes
+        counts. With full=true it still runs what failed first, and the rest only once that passes.
+
+        Args:
+            full: Run every CI script, not only those that failed in the last full run.
+        """
+        report = ctx.check(full=full)
         if ctx.size:
             report = f"{size_note(*ctx.size())}\n\n{report}"
         return clip(report)
@@ -353,13 +367,18 @@ def make_tools(ctx: Context) -> list:
         """Run the reviewers' AI checks on your change as it stands. The first time, every page of the
         review handbooks is scored out of 5, with the security check. After that, it checks that every
         point that review raised is now properly fixed; pages that scored 5 keep their 5. It passes
-        only when every page scores 5. The first takes a few minutes; later ones under a minute.
+        only when every page scores 5. The first takes a few minutes; later ones under a minute. It builds
+        the change first (`lake build`): a change that doesn't build isn't reviewed, and that doesn't count
+        as one of your reviews. Run it before `CI-check`.
 
         Args:
             title: The commit title you plan to submit.
             description: The commit description you plan to submit.
         """
-        return clip(ctx.review(title.strip(), description.strip()))
+        report = ctx.review(title.strip(), description.strip())
+        if ctx.size:
+            report = f"{size_note(*ctx.size())}\n\n{report}"
+        return clip(report)
 
     @beta_tool
     def abandon(reason: str) -> str:

@@ -21,7 +21,8 @@ PAGES = {"Code": {"Basic.md": "rules", "Naming.md": "names"}}
 PAYLOAD = {"version": "abc123def4567890abcd1234", "change_number": 7, "patch_set": 2, "revision": "f00",
            "change": "<change>diff</change>", "security_prompt": "be safe", "code_prompt": "be strict",
            "pages": PAGES}
-GOOD = {"version": PAYLOAD["version"], "backend": "claude", "model": "m",
+AI = {"model": "claude-opus-5-5", "openai": {"model": "gpt-6.2-sol"}}
+GOOD = {"version": PAYLOAD["version"], "backend": "claude", "model": "claude-opus-5-5",
         "security": {"decision": "pass", "reason": ""},
         "pages": {"Code": {"Basic.md": {"applies": True, "score": 5, "points": []},
                            "Naming.md": {"applies": True, "score": 4,
@@ -113,7 +114,7 @@ class FakeKeys:
 class HandOff(unittest.TestCase):
     def desk_with(self, answers, settings=None):
         clock = [0.0]
-        made = desk.Desk({"desk": {"enabled": True, "take_seconds": 60, "answer_seconds": 300, "poll_seconds": 5,
+        made = desk.Desk({"ai": AI, "desk": {"enabled": True, "take_seconds": 60, "answer_seconds": 300, "poll_seconds": 5,
                                    **PINNED, **(settings or {})}}, FakeKeys(), self.logs.append,
                          clock=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s))
         self.calls = []
@@ -147,6 +148,24 @@ class HandOff(unittest.TestCase):
             ai.security_review("be safe", "another change")
         with self.assertRaises(Unavailable):
             ai.review_pages("be strict", {"Code": {"Basic.md": "other"}}, PAYLOAD["change"])
+
+    def test_with_codex_it_is_openais_model(self):
+        ai = self.desk_with(self.done(result={**GOOD, "backend": "codex", "model": "gpt-6.2-sol"})).hand_off(
+            PAYLOAD, "bob", Unavailable)
+        self.assertEqual(ai.provider, "openai")
+        self.assertIn("with Codex on their ChatGPT subscription", ai.credit())
+        self.assertEqual(self.desk_with(self.done()).hand_off(PAYLOAD, "bob", Unavailable).provider, "anthropic")
+
+    def test_only_the_servers_own_model_for_how_it_was_run(self):
+        for result in ({**GOOD, "backend": "codex", "model": "claude-opus-5-5"},   # Codex can't run Claude
+                       {**GOOD, "backend": "codex", "model": "gpt-5"},
+                       {**GOOD, "backend": "claude", "model": "gpt-6.2-sol"},
+                       {**GOOD, "backend": "ollama", "model": "qwen3.5:9b"}, {**GOOD, "backend": None}):
+            self.assertIsNone(self.desk_with(self.done(result=result)).hand_off(PAYLOAD, "bob", Unavailable), result)
+        # A server with no OpenAI model takes no answer made with one.
+        made = self.desk_with(self.done(result={**GOOD, "backend": "codex", "model": "gpt-6.2-sol"}))
+        made.cfg = {**made.cfg, "ai": {"model": "claude-opus-5-5"}}
+        self.assertIsNone(made.hand_off(PAYLOAD, "bob", Unavailable))
 
     def test_answers_that_arent_used(self):
         for answer in (self.done(fingerprint="0" * 64), self.done(result={**GOOD, "version": "0" * 24}),

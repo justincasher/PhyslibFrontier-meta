@@ -29,11 +29,13 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 REPO_URL = os.environ.get("PHYSLIB_FRONTIER_REPO_URL",
@@ -130,6 +132,35 @@ def wants_api_key(args: list[str]) -> bool:
     return False
 
 
+# Commands that run no agent, so need none ready.
+NO_AGENT = ("", "-h", "--help", "help", "doctor", "list", "questions", "directions", "papers")
+
+
+def no_agent_ready(command: str, args: list[str]) -> str | None:
+    """Before the first setup: if the writer would choose its agent itself and none is ready, what to say (the
+    clone's Writer/writer/agents/choice.py, which the writer says too), so that's heard before the setup, not
+    after it. None if an agent is ready, or named (--agent, or [agent] backend in writer.toml): the writer
+    checks that one itself."""
+    if command in NO_AGENT or "--public-key" in args or \
+            any(arg == "--agent" or arg.startswith("--agent=") for arg in args):
+        return None
+    try:
+        backend = tomllib.loads((CLONE / "Writer" / "writer.toml").read_text()).get("agent", {}).get("backend", "auto")
+    except (OSError, ValueError):
+        return None
+    path = CLONE / "Writer" / "writer" / "agents" / "choice.py"
+    if backend != "auto" or not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("physlib_frontier_agent_choice", path)
+    choice = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(choice)
+    reviewing = command if command in ("review", "write-review") else None
+    found = choice.problems(CLONE / "Writer" / "secrets", choice.REVIEWING if reviewing else choice.WRITING)
+    if any(problem is None for problem in found.values()):
+        return None
+    return choice.none_ready(found, reviewing, launcher=True)
+
+
 def requirements_hash() -> str:
     path = CLONE / "Writer" / "requirements.txt"
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else ""
@@ -161,6 +192,11 @@ def main() -> int:
             return 0
         if command == "doctor":
             say("Not set up yet: run `physlib-frontier setup`, or just `physlib-frontier work`, which sets up first.")
+            return 1
+        missing = no_agent_ready(command, args)
+        if missing:
+            print(missing, flush=True)
+            say("Nothing was set up. Once one of those is ready, run this again.")
             return 1
         api = wants_api_key(args)
         say("First, a one-off setup: your account on the Core server" + (", your Anthropic API key" if api else "")

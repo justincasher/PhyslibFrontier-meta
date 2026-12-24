@@ -12,6 +12,7 @@ from pathlib import Path
 
 import anthropic
 
+from agents import choice
 from agents.base import AgentError, Steps
 
 NAME = "api"
@@ -30,13 +31,13 @@ MAX_WEB_FETCHES = 30
 def api_key_from(cfg: dict) -> str:
     path = SECRETS / "anthropic-api-key"
     if not path.is_file():
-        raise AgentError("No Anthropic API key is stored. Run ./Writer/setup --api.")
+        raise AgentError(f"No Anthropic API key is stored. Run {choice.setup_command('--api')}.")
     return path.read_text().strip()
 
 
 def problem(cfg: dict) -> str | None:
     return None if (SECRETS / "anthropic-api-key").is_file() else \
-        "No Anthropic API key is stored: run ./Writer/setup --api."
+        f"No Anthropic API key is stored: run {choice.setup_command('--api')}."
 
 
 def run(cfg: dict, system: str, note: str, ctx, tools: list,

@@ -275,6 +275,17 @@ Feature: What the writer does
       Then it gives back that claim
       And it makes a new change for "q1"
 
+    Scenario: A claim whose note was never posted is given back too
+      A run can stop, or lose the Core, between opening its claim's change and posting the note that makes it a
+      claim. The writer gives such a change back when it can, and otherwise next time, rather than wait for a
+      review of it that will never come.
+
+      Given I run the writer with --loop on the question "q1"
+      And my claim on "q1" was opened by a run that stopped before saying it was a claim
+      When the writer starts its next round
+      Then it gives back that claim
+      And it makes a new change for "q1"
+
     Scenario: A revision left part-way by a stopped run is carried on
       Given I run the writer with --loop on the question "q1"
       And my change for "q1" was being revised by a run that stopped part-way

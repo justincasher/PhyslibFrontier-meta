@@ -27,7 +27,8 @@ url = "https://arena.physlib.io/"
 #   "ollama"    a model in Ollama, on this computer        ([agents.ollama])
 #   "openai"    any OpenAI-style chat API                  ([agents.openai])
 #   "opencode"  opencode, with the model set below         ([agents.opencode])
-#   "auto"      Claude Code when it's signed in, otherwise the API key
+#   "auto"      the first that's ready of Claude Code, Codex and the API key
+#               (writer/agents/choice.py); with none, it says how to run each
 # Every backend gets the same tools, sandbox, CI and self-review, and the same
 # model writes the change and answers its self-review. The model and effort
 # below are for claude and api.

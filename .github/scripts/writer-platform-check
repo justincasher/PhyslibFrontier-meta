@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# The writer on one platform (macOS, or Linux inside WSL on Windows): its tests, then the physlib-frontier launcher,
+# installed from this checkout as a contributor would install it, cloning this checkout's commit. Docker and the
+# agents themselves aren't part of it: CI has neither.
+#
+#   .github/scripts/writer-platform-check   from the repository's root, with Python 3.11 or later as python3
+set -euo pipefail
+
+root="$(pwd)"
+work="$(mktemp -d)"
+
+echo "== The writer's tests, with its packages"
+python3 -m venv "$work/writer-venv"
+"$work/writer-venv/bin/pip" install --quiet -r Writer/requirements.txt
+(cd Writer && "$work/writer-venv/bin/python" -m unittest discover -s tests)
+
+echo "== The physlib-frontier launcher"
+python3 -m venv "$work/launcher-venv"
+"$work/launcher-venv/bin/pip" install --quiet ./Writer
+launcher="$work/launcher-venv/bin/physlib-frontier"
+# It clones this checkout's commit, on a branch of its own, instead of main from GitHub.
+git branch -f writer-platform-check HEAD
+export PHYSLIB_FRONTIER_HOME="$work/home" PHYSLIB_FRONTIER_REPO_URL="$root" PHYSLIB_FRONTIER_BRANCH=writer-platform-check
+
+"$launcher" --help > "$work/help.txt"
+grep -q "physlib-frontier work" "$work/help.txt" || { cat "$work/help.txt"; echo "--help didn't print the help."; exit 1; }
+[ "$(git -C "$PHYSLIB_FRONTIER_HOME/PhyslibFrontier-meta" rev-parse HEAD)" = "$(git rev-parse HEAD)" ] \
+  || { echo "The launcher's clone isn't at this commit."; exit 1; }
+
+# With no agent ready (CI has none), work stops before setting anything up, saying how to run each.
+set +e
+"$launcher" work > "$work/work.txt" 2>&1
+code=$?
+set -e
+cat "$work/work.txt"
+[ "$code" -eq 1 ] || { echo "work exited with $code, not 1."; exit 1; }
+grep -q "No agent to write with" "$work/work.txt" || { echo "work didn't say there's no agent."; exit 1; }
+grep -q "physlib-frontier work --agent codex\|physlib-frontier work --agent api" "$work/work.txt" \
+  || { echo "work didn't give the commands."; exit 1; }
+[ ! -e "$PHYSLIB_FRONTIER_HOME/PhyslibFrontier-meta/Writer/.venv" ] || { echo "work set something up."; exit 1; }
+
+echo "== The writer works on this platform."

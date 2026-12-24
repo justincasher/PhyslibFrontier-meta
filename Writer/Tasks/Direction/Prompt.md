@@ -12,7 +12,7 @@ Your job is to make one coherent step that brings `PhyslibFrontier/` in line wit
 4. **Do it**, to the standard of the Code handbook and the Direction handbook, without changing what any result means. If following the direction would change a statement's meaning, leave it and say why in your description.
 5. **Bring the scratchpad up to date**, `Directions/<direction ID>/Scratchpad.md`: record what you changed as done and take it out of the plan's steps still to do, then which places still don't follow the direction, what you left out to keep this change within about 500 lines, and anything the next writer should know. Nothing this change did may still be listed as to do. Keep it short and current. It goes with your Lean change; a change of only the scratchpad fails CI.
 6. **If this change completes it,** so the library now follows the direction everywhere it applies, mark it finished as in step 3, in this change.
-7. **Check.** Run `check` until it passes.
+7. **Review, then CI.** Once it builds, call `review` until every page scores 5, then run `CI-check` until it passes.
 
 ### Your description
 
