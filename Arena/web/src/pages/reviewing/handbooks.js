@@ -45,7 +45,7 @@ const TOPICS = [
 ];
 
 // The pages by topic, each with its short `name` and `about`. A page that no topic names yet is
-// under "More", by its title.
+// under "Miscellaneous", by its title.
 export function groupPages(handbooks) {
   const pages = allPages(handbooks);
   const topics = TOPICS.map(([name, files]) => ({
@@ -54,5 +54,5 @@ export function groupPages(handbooks) {
   }));
   const listed = new Set(topics.flatMap((topic) => topic.pages.map(({ key }) => key)));
   const more = pages.filter(({ key }) => !listed.has(key)).map((page) => ({ ...page, short: page.title }));
-  return [...topics, { name: "More", pages: more }].filter((topic) => topic.pages.length);
+  return [...topics, { name: "Miscellaneous", pages: more }].filter((topic) => topic.pages.length);
 }
