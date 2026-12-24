@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Arena website (Arena/web): unit tests and build
+      - name: "Arena website (Arena/web): unit tests and build"
         run: |
           npm install --global pnpm@9.15.9
           cd Arena/web && pnpm install --frozen-lockfile && pnpm test:unit && pnpm build
