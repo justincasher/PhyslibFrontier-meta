@@ -73,12 +73,13 @@ def review_version(config_path: Path) -> str:
 
 
 def pages_problem(pages: object) -> str | None:
-    """Why a job's handbook pages can't be scored (too many, too long, the wrong shape), or None."""
+    """Why a job's handbook pages can't be scored (too many, too long, the wrong shape), or None. None at all is
+    fine: a job for PhyslibArena's change (question, direction or paper files, no code) is the security check alone."""
     if not isinstance(pages, dict) or not all(isinstance(items, dict) for items in pages.values()):
         return "the handbook pages have the wrong shape"
     every = [text for items in pages.values() for text in items.values()]
-    if not every or len(every) > MAX_PAGES:
-        return f"a job scores 1 to {MAX_PAGES} handbook pages"
+    if len(every) > MAX_PAGES or (pages and not every):
+        return f"a job scores at most {MAX_PAGES} handbook pages, and no handbook without pages"
     if any(not isinstance(text, str) or len(text) > MAX_PAGE_CHARACTERS for text in every):
         return "a handbook page is too long"
     return None

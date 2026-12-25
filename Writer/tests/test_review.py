@@ -20,11 +20,11 @@ except ImportError:
 PAGES = {"Code": {"Basic.md": "rules", "Naming.md": "names"}}
 
 
-def job(version):
+def job(version, pages=PAGES):
     security, code = review.desk.prompts(review.META / "Reviewer" / "reviewer.toml")
     payload = {"version": version, "change_number": 7, "patch_set": 2, "revision": "f00",
                "change": "<change>diff</change>", "security_prompt": security, "code_prompt": code,
-               "pages": PAGES}
+               "pages": pages}
     return {"id": "job-1", "payload": payload, "fingerprint": review.desk.fingerprint(payload)}
 
 
@@ -57,6 +57,18 @@ class Answer(unittest.TestCase):
         self.assertEqual(security["decision"], "pass")
         self.assertIn("error", pages[("Code", "Naming.md")])
         self.assertEqual(answer["version"], self.version)
+
+    def test_a_job_with_no_pages_is_the_security_check_alone(self):
+        # PhyslibArena's change (question, direction or paper files): no code to review.
+        import local_review
+        reviewer = local_review.LocalReview.__new__(local_review.LocalReview)
+        reviewer.cfg, reviewer.parallel = {"ai": {"max_diff_characters": 10 ** 6}}, 2
+        reviewer.api = mock.Mock()
+        reviewer.api.security_review.return_value = {"decision": "pass", "reason": "fine"}
+        answer = review.answer_for(job(self.version, pages={}), self.version, reviewer, "claude", "m")
+        reviewer.api.review_page.assert_not_called()
+        security, pages = review.desk.check_result(answer, {})   # what the server will accept
+        self.assertEqual((security["decision"], pages), ("pass", {}))
 
     def test_a_job_that_doesnt_match_isnt_reviewed(self):
         reviewer = FakeLocalReview()

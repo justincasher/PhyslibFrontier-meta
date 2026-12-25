@@ -165,8 +165,9 @@ Feature: What the reviewer does
   Rule: Trusted reviewers do the AI checks on their own computer
 
     A maintainer can make someone a trusted reviewer. While their writer runs `physlib-frontier review`, it is
-    online on PhyslibArena, and the reviewer server hands them a change's security check and code review: the
-    change as text, with the prompts and handbook pages the server would use itself. The server keeps
+    online on PhyslibArena, and the reviewer server hands them a change's security check and code review (for
+    PhyslibArena's own changes, the security check alone): the change as text, with the prompts and handbook pages
+    the server would use itself. The server keeps
     everything that runs the change's code, and builds it only if their security check passed. It uses their
     answer only for exactly what it asked and from its own review version, names them on the review, and does
     the checks itself whenever no one answers.
@@ -210,6 +211,26 @@ Feature: What the reviewer does
       When the reviewer reviews a change
       Then a reviewer key was leased and the server did the checks itself
       And the change was built and its CI run on the server
+
+    Scenario: A trusted reviewer does the security check of PhyslibArena's change
+      PhyslibArena's changes add, change or remove a question, direction or paper a maintainer approved there:
+      no code, so nothing to build or code-review, but the security check still reads them. Without this, they
+      waited for a reviewer key even with a trusted reviewer online.
+
+      Given a trusted reviewer, @alice, is online and passes PhyslibArena's change
+      When the reviewer reviews PhyslibArena's change adding a question
+      Then no reviewer key was leased
+      And the trusted reviewer was asked for the security check alone
+      And nothing was built
+      And the change is approved and submitted, naming @alice
+
+    Scenario: A change waiting for a reviewer key says so once
+      Its review is tried every round until there is a key; the change's log says it started, and why it waits,
+      only once.
+
+      Given no trusted reviewer takes the change and there is no reviewer key
+      When the reviewer tries to review the change 3 times
+      Then the change says once that its review started, and once that it waits for a key
 
   Rule: Only the reviewer servers' accounts speak for the reviewer
 
