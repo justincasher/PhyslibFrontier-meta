@@ -6,7 +6,7 @@ AI security check looks for can be found in the text itself, without running any
 model: code that runs while Lean compiles, input and output, ways around Lean's checks, fake proofs,
 build settings, file types, hidden characters and harmful text. These checks find those in plain
 Python reading the files as text, so they can never be talked out of it and cost nothing. The AI
-security check still runs too, for what needs judgement. The rules mirror Security-Checks/Prompt.md.
+security check still runs too, for what needs judgement. The rules mirror prompts/security-check.md.
 
 They are strict rather than clever: they match anywhere in a Lean file, comments included, so a false
 alarm is possible; the message says what to remove. CI scripts whose names start with `0` run before
@@ -119,7 +119,7 @@ ALLOWED_FILES = re.compile(r"(?:.*\.lean|.*\.md|docs/references\.bib|lakefile\.t
                            r"|Papers/[^/]+/(?:links\.jsonl|_defaults\.json)|(?:Questions|Directions|Papers)/[^/]+/Status)")
 FORBIDDEN_PATHS = re.compile(r"(?:^|/)(?:\.github|\.vscode)/|(?:^|/)(?:\.gitattributes|\.gitmodules|\.envrc|Makefile|lakefile\.lean)$")
 LONG_LINE = 500             # in a Lean file
-# lakefile.toml settings a change may not add or alter (Security-Checks/Prompt.md, section 6).
+# lakefile.toml settings a change may not add or alter (prompts/security-check.md, section 6).
 BUILD_KEYS = {"moreLeanArgs", "weakLeanArgs", "moreLinkArgs", "leanOptions", "plugins", "dynlibs",
               "precompileModules", "extraDepTargets", "moreServerOptions", "moreGlobalServerArgs"}
 TOOLCHAIN = re.compile(r"leanprover/lean4:v\d+\.\d+\.\d+(?:-rc\d+)?\s*")

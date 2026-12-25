@@ -429,6 +429,9 @@ def run(cfg: dict, reviewer_cfg: dict, backend: str, capacity: int, log, until=N
         if answer.get("error"):
             log(f"Change {payload['change_number']}: couldn't review it here ({answer['error']}); the server reviews "
                 "it itself.")
+        elif not answer["pages"]:
+            log(f"Change {payload['change_number']}: security check {answer['security']['decision']} (a PhyslibArena "
+                "change: no code to review). Signed and sent; the server votes.")
         else:
             low = sum(1 for items in answer["pages"].values() for entry in items.values()
                       if entry.get("error") or entry.get("score", 5) < 5)

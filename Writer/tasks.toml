@@ -26,31 +26,31 @@
 name = "Clean up"
 description = "Brings code within ./PhyslibFrontier up to the standard of the Physlib contribution handbook and review checklist: simplifying it, making it shorter, more concise and more human-readable, rewriting what is done the wrong way, and deleting code that is wrong, duplicates Mathlib or Physlib, or is not general, reusable library code. It also cleans up questions' evidence, one question per change: what isn't evidence moves from ./Questions/<id>/Evidence/Basic.md to ./Questions/<id>/Scratchpad.md, and claims the Lean doesn't support are corrected."
 permissions = ["PhyslibFrontier.lean", "./PhyslibFrontier/*.lean", "docs/references.bib", "./Questions/*/Evidence/Basic.md", "./Questions/*/Scratchpad.md"]
-prompt = "Tasks/CleanUp/Prompt.md"
+prompt = "prompts/tasks/clean-up.md"
 
 [writer-task.bump]
 name = "Bump Physlib, Mathlib and Lean versions."
 description = "Bumps the code within ./PhyslibFrontier to run on more recent versions of Physlib, Mathlib and Lean; updating any formalizations that have been upstreamed. It may fix questions' ./Questions/<id>/Evidence/Challenge.lean and Solution.lean so they compile again, keeping every statement of a Challenge.lean meaning exactly what it did."
 permissions = ["lakefile.toml", "lake-manifest.json", "lean-toolchain", "PhyslibFrontier.lean", "./PhyslibFrontier/*.lean", "./Questions/*/Evidence/Challenge.lean", "./Questions/*/Evidence/Solution.lean"]
-prompt = "Tasks/Bump/Prompt.md"
+prompt = "prompts/tasks/bump.md"
 
 [writer-task.question]
 name = "Make progress towards answering one question"
 description = "Takes a question from ./Questions/<id>/Question.md and makes one step of progress on it in Lean: building up the theory around it in the library, stating the question in Lean, or proving the answer, with the evidence for physicists in ./Questions/<id>/Evidence/ describing that Lean. Notes for other writers go in ./Questions/<id>/Scratchpad.md. Once the question is fully answered, the change marks it finished in ./Questions/<id>/Status. The question's own Question.md is never changed."
 permissions = ["PhyslibFrontier.lean", "./PhyslibFrontier/*.lean", "./Questions/<specific-question>/Evidence/Basic.md", "./Questions/<specific-question>/Evidence/Challenge.lean", "./Questions/<specific-question>/Evidence/Solution.lean", "./Questions/<specific-question>/Scratchpad.md", "./Questions/<specific-question>/Status"]
-prompt = "Tasks/Question/Prompt.md"
+prompt = "prompts/tasks/question.md"
 works_on = "question"
 
 [writer-task.direction]
 name = "Apply one direction"
 description = "Takes a direction from ./Directions/<id>.md and brings the library in line with it: one coherent step that makes ./PhyslibFrontier follow that direction more closely. Notes for other writers go in ./Directions/<id>/Scratchpad.md. Once the library follows the direction everywhere, the change marks it finished in ./Directions/<id>/Status. The direction itself is never changed."
 permissions = ["PhyslibFrontier.lean", "./PhyslibFrontier/*.lean", "docs/references.bib", "./Directions/<specific-direction>/Scratchpad.md", "./Directions/<specific-direction>/Status"]
-prompt = "Tasks/Direction/Prompt.md"
+prompt = "prompts/tasks/direction.md"
 works_on = "direction"
 
 [writer-task.paper]
 name = "Link a paper's results to the library"
-prompt = "Tasks/Paper/Prompt.md"
+prompt = "prompts/tasks/paper.md"
 description = "Takes a paper from ./Papers/<arXiv id>/ and links its results to declarations in ./PhyslibFrontier, in ./Papers/<arXiv id>/links.jsonl (Literature Links format, one annotation per line), adding to the library where a result isn't there yet. Once every result is in the library and linked, the change marks the paper finished in ./Papers/<arXiv id>/Status. The paper's _defaults.json is never changed."
 permissions = ["PhyslibFrontier.lean", "./PhyslibFrontier/*.lean", "docs/references.bib", "./Papers/<specific-paper>/links.jsonl", "./Papers/<specific-paper>/Status"]
 works_on = "paper"
@@ -59,7 +59,7 @@ works_on = "paper"
 name = "To help ensure that work done is properly attributed."
 description = "Helps find places within the project where attribution to the existing literature is bad, and could be improved."
 permissions = ["PhyslibFrontier.lean", "./PhyslibFrontier/*.lean", "docs/references.bib"]
-prompt = "Tasks/Attribution/Prompt.md"
+prompt = "prompts/tasks/attribution.md"
 
 [writer-task.add-question]
 name = "Add a question approved on PhyslibArena"

@@ -25,7 +25,7 @@ You need a Linux host with Docker (including `docker compose`), [gVisor](https:/
 
 The script finishes by installing the `physlib-reviewer-update` timer, and asks for your password (sudo) to do that.
 
-The reviewer won't start until both prompts (`Code-Review/Prompt.md` and `Security-Checks/Prompt.md`) have instructions in them. Watch it with `docker compose -p physlib-reviewer logs -f reviewer`.
+The reviewer won't start until both prompts (`prompts/code-review.md` and `prompts/security-check.md`) have instructions in them. Watch it with `docker compose -p physlib-reviewer logs -f reviewer`.
 
 Re-run the script at any time to check the setup again, or to restart the reviewer after editing `reviewer.toml` or the prompts. To change the Gerrit password, run `./Reviewer/server/setup --replace gerrit-http-password`.
 

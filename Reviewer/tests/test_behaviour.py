@@ -1028,7 +1028,8 @@ def desk_answer(decision, backend="claude", model=None, page=None):
         payload = world.posted["payload"]
         result = {"version": payload["version"], "backend": backend, "model": model or CFG["ai"]["model"],
                   "security": {"decision": decision, "reason": "fine" if decision == "pass" else "IO"},
-                  "pages": {"Code": {"Basic.md": page or {"applies": True, "score": 5, "points": []}}}}
+                  "pages": {handbook: {name: page or {"applies": True, "score": 5, "points": []} for name in items}
+                            for handbook, items in payload["pages"].items()}}
         signed = base64.b64encode(world.alice_key.sign(desk.signed_text(world.posted["fingerprint"], "job-1", result))).decode()
         return {"state": "done", "reviewer": "alice", "finished_at": START, "fingerprint": world.posted["fingerprint"],
                 "result": result, "signature": signed}
@@ -1080,6 +1081,67 @@ def reviews_a_change(world):
             mock.patch.object(main, "LOGS", Path(tempfile.mkdtemp())):
         world.reviewer.review(c)
     world.review = world.reviewer.gerrit.post_review.call_args[0][2]
+
+
+@steps.step("a trusted reviewer, @alice, is online and passes PhyslibArena's change")
+def alice_passes_arena(world):
+    desk_world(world, desk_answer("pass"))
+
+
+@steps.step("the reviewer reviews PhyslibArena's change adding a question")
+def reviews_arena_change(world):
+    r = world.reviewer
+    item = "a-new-question"
+    files = [f"Questions/{item}/Question.md"]
+    r.repo.changed_files.return_value = files
+    r.repo.diff.return_value = f"+++ b/{files[0]}\n+What is it?"
+    c = change([], 1, task=f"Task: add-question\nQuestion: {item}\nApproved-by: alice")
+    c["_number"], c["current_revision"] = 79, "abc"
+    arena = {"_account_id": 1000050, "username": CFG["arena"]["account"]}
+    c["owner"] = c["revisions"]["abc"]["uploader"] = arena
+    for check in ("_arena_problem", "_links_problem", "_status_problem", "_held_problem"):
+        setattr(r, check, lambda *args, **kwargs: None)   # each has scenarios of its own
+    with mock.patch.object(main, "LOGS", Path(tempfile.mkdtemp())):
+        r.review(c)
+    world.review = r.gerrit.post_review.call_args[0][2]
+
+
+@steps.step("the trusted reviewer was asked for the security check alone")
+def security_alone(world):
+    assert world.posted["payload"]["pages"] == {}, world.posted["payload"]["pages"]
+    notes = [call.args[3] for call in world.reviewer.gerrit.note.call_args_list]
+    assert "Next: the security check, by a trusted reviewer on their own computer." in notes, notes
+
+
+@steps.step("the change is approved and submitted, naming @alice")
+def approved_naming(world):
+    review = world.review
+    assert review["labels"] == {"Security-Check": 1, "Verified": 1, "Code-Review": 1}, review["labels"]
+    assert "trusted reviewer @alice" in review["message"], review["message"]
+    assert world.reviewer._submit.called
+
+
+@steps.step("no trusted reviewer takes the change and there is no reviewer key")
+def nobody_and_no_key(world):
+    desk_world(world, lambda world: {"state": "open"})
+    world.reviewer.choose_key = lambda change: False
+
+
+@steps.step("the reviewer tries to review the change {times} times")
+def tries(world, times):
+    for _ in range(int(times)):
+        world.clock[0] += main.HAND_OFF_PAUSE + 1   # the hand-off is offered afresh each time
+        c = change([], 1, task="Task: clean-up")
+        c["_number"], c["current_revision"] = 79, "abc"
+        with mock.patch.object(main, "LOGS", Path(tempfile.mkdtemp())):
+            world.reviewer.review_with_retries(c)
+
+
+@steps.step("the change says once that its review started, and once that it waits for a key")
+def said_once(world):
+    notes = [call.args[3] for call in world.reviewer.gerrit.note.call_args_list]
+    assert sum(note.startswith("Review started") for note in notes) == 1, notes
+    assert sum(note.startswith("Waiting: no trusted reviewer") for note in notes) == 1, notes
 
 
 @steps.step("no reviewer key was leased")

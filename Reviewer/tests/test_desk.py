@@ -61,7 +61,8 @@ class Fingerprint(unittest.TestCase):
         self.assertIsNone(desk.pages_problem(PAGES))
         self.assertTrue(desk.pages_problem({"Code": {f"{n}.md": "x" for n in range(desk.MAX_PAGES + 1)}}))
         self.assertTrue(desk.pages_problem({"Code": {"A.md": "x" * (desk.MAX_PAGE_CHARACTERS + 1)}}))
-        self.assertTrue(desk.pages_problem({}))
+        self.assertIsNone(desk.pages_problem({}))   # PhyslibArena's change: the security check alone
+        self.assertTrue(desk.pages_problem({"Code": {}}))
 
     def test_the_review_version_is_the_same_from_any_checkout(self):
         config = APP.parent / "reviewer.toml"

@@ -165,9 +165,9 @@ timeout_seconds = 1200      # for one call
 
 # The code review scores the change out of 5 against each page of the
 # review handbooks below, with one AI reviewer per page. The change passes
-# only if every page scores 5. See Code-Review/README.md.
+# only if every page scores 5. See handbooks/README.md.
 [code_review]
-prompt = "Code-Review/Prompt.md"            # instructions every page's reviewer gets
+prompt = "prompts/code-review.md"            # instructions every page's reviewer gets
 effort = "high"
 max_parallel = 4                            # page reviewers running at once
 tasks = "/writer/tasks.toml"    # Writer/tasks.toml; the commit names its task with a "Task: <id>" line
@@ -189,26 +189,26 @@ physlib_exclude = [
 # without is used for every change that gets a code review.
 [[code_review.handbook]]
 name = "Code"
-folder = "Code-Review/Code-Handbook"
+folder = "handbooks/Code"
 with_physlib = true
 
 [[code_review.handbook]]
 name = "Evidence"
-folder = "Code-Review/Evidence-Handbook"
+folder = "handbooks/Evidence"
 works_on = "question"
 
 [[code_review.handbook]]
 name = "Direction"
-folder = "Code-Review/Direction-Handbook"
+folder = "handbooks/Direction"
 works_on = "direction"
 
 [[code_review.handbook]]
 name = "Paper"
-folder = "Code-Review/Paper-Handbook"
+folder = "handbooks/Paper"
 works_on = "paper"
 
 [security_review]
-prompt = "Security-Checks/Prompt.md"
+prompt = "prompts/security-check.md"
 effort = "high"
 
 # PhyslibArena opens a change when a maintainer approves a question or a

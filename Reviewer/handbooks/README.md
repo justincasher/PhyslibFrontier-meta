@@ -1,25 +1,25 @@
 # AI code review
 
-The code review scores a change out of 5 against the review handbooks, **one page at a time**. Each page gets its own AI reviewer, which sees only the change, its task, [`Prompt.md`](Prompt.md) and that one page. The change passes the code review only if **every** page scores 5. Any page below 5 gives Code-Review −1.
+The code review scores a change out of 5 against the review handbooks, **one page at a time**. Each page gets its own AI reviewer, which sees only the change, its task, its instructions ([`../prompts/code-review.md`](../prompts/code-review.md)) and that one page. The change passes the code review only if **every** page scores 5. Any page below 5 gives Code-Review −1.
 
 ## The handbooks
 
 | Handbook | Used for | Pages |
 | --- | --- | --- |
-| **Code** | every change that gets a code review | [Physlib's contribution handbook](https://github.com/leanprover-community/physlib/tree/master/docs/ContributionHandbook), minus the pages in `physlib_exclude` in [`reviewer.toml`](../reviewer.toml), plus the pages in [`Code-Handbook/`](Code-Handbook) |
-| **Evidence** | the `question` task | [`Evidence-Handbook/Evidence.md`](Evidence-Handbook/Evidence.md): `Challenge.lean` states what the question asks, `Solution.lean` proves it, `Basic.md` claims only what is shown |
-| **Direction** | the `direction` task | [`Direction-Handbook/Direction.md`](Direction-Handbook/Direction.md): the change does what the direction asks, consistently, without changing what any result means |
-| **Paper** | the `paper` task | [`Paper-Handbook/Paper.md`](Paper-Handbook/Paper.md): each link names its result and claims only the relation the statements support |
+| **Code** | every change that gets a code review | [Physlib's contribution handbook](https://github.com/leanprover-community/physlib/tree/master/docs/ContributionHandbook), minus the pages in `physlib_exclude` in [`reviewer.toml`](../reviewer.toml), plus the pages in [`Code/`](Code) |
+| **Evidence** | the `question` task | [`Evidence/Evidence.md`](Evidence/Evidence.md): `Challenge.lean` states what the question asks, `Solution.lean` proves it, `Basic.md` claims only what is shown |
+| **Direction** | the `direction` task | [`Direction/Direction.md`](Direction/Direction.md): the change does what the direction asks, consistently, without changing what any result means |
+| **Paper** | the `paper` task | [`Paper/Paper.md`](Paper/Paper.md): each link names its result and claims only the relation the statements support |
 
 Each handbook is the `.md` files in its folder, apart from `README.md`. To add a page, add a file. Which task uses which handbook is set in `reviewer.toml` (`[[code_review.handbook]]`, matched against a task's `works_on` in [`Writer/tasks.toml`](../../Writer/tasks.toml)). Changes PhyslibArena opens get no code review: the maintainer's approval is the human review.
 
-**The Code handbook.** Physlib's pages are downloaded with a sparse checkout and refreshed daily. A page in `Code-Handbook/` with the same file name as a Physlib page replaces it; any other page is added. To leave a Physlib page out, name it in `physlib_exclude`.
+**The Code handbook.** Physlib's pages are downloaded with a sparse checkout and refreshed daily. A page in `Code/` with the same file name as a Physlib page replaces it; any other page is added. To leave a Physlib page out, name it in `physlib_exclude`.
 
-| Page in `Code-Handbook/` | Why |
+| Page in `Code/` | Why |
 | --- | --- |
-| [`CopyrightAndAuthors.md`](Code-Handbook/CopyrightAndAuthors.md) | Replaces Physlib's: copyright and authors are always "Physlib Frontier Contributors" |
-| [`Task.md`](Code-Handbook/Task.md) | Added: the change names a task, makes real progress on it, and changes only what the task needs |
-| [`Location.md`](Code-Handbook/Location.md) | Added: each file goes where Physlib would put it, with `PhyslibFrontier/` in place of `Physlib/`; nothing directly in `PhyslibFrontier/` |
+| [`CopyrightAndAuthors.md`](Code/CopyrightAndAuthors.md) | Replaces Physlib's: copyright and authors are always "Physlib Frontier Contributors" |
+| [`Task.md`](Code/Task.md) | Added: the change names a task, makes real progress on it, and changes only what the task needs |
+| [`Location.md`](Code/Location.md) | Added: each file goes where Physlib would put it, with `PhyslibFrontier/` in place of `Physlib/`; nothing directly in `PhyslibFrontier/` |
 
 ## Scores
 
@@ -38,9 +38,9 @@ Any score below 5 must list every change the author needs to make to reach 5. A 
 
 The review message lists every page's score, grouped by handbook, then the points for each page below 5. Points about a particular line are also posted as line comments.
 
-## Prompt.md
+## The code review's instructions
 
-[`Prompt.md`](Prompt.md) is given to every page's reviewer. It only says how to judge: strictly, against the reviewer's own page, and only on what the change adds or modifies. The rules themselves belong in the handbook pages.
+[`../prompts/code-review.md`](../prompts/code-review.md) is given to every page's reviewer. It only says how to judge: strictly, against the reviewer's own page, and only on what the change adds or modifies. The rules themselves belong in the handbook pages.
 
 ## The writers see the same pages
 

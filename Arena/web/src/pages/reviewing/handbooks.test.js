@@ -27,9 +27,9 @@ test("every page is listed once, by topic, and one that no topic names is under 
 
 // Physlib can add a page at any time, so its pages may be under Miscellaneous; ours are given a topic.
 test("every page of PhyslibFrontier's own handbooks has a topic", () => {
-  const review = new URL("../../../../../Reviewer/Code-Review/", import.meta.url);
-  const names = readdirSync(review).filter((name) => name.endsWith("-Handbook"))
-    .flatMap((folder) => readdirSync(new URL(`${folder}/`, review)))
+  const handbooks = new URL("../../../../../Reviewer/handbooks/", import.meta.url);
+  const names = readdirSync(handbooks, { withFileTypes: true }).filter((entry) => entry.isDirectory())
+    .flatMap(({ name }) => readdirSync(new URL(`${name}/`, handbooks)))
     .filter((name) => name.endsWith(".md") && name !== "README.md");
   assert.ok(names.length);
   const own = groupPages([{ name: "Own", pages: names.map((name) => page(name, "frontier")) }]);

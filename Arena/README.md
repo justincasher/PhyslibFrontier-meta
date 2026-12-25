@@ -50,7 +50,7 @@ Each paper's folder links its results to the library in the [Literature Links](h
 | `Papers/<arXiv id>/_defaults.json` | Added by the Arena: the paper (its citation and arXiv ID) as the subject template, and this repository as the Lean object template, shared by every link |
 | `Papers/<arXiv id>/links.jsonl` | One annotation per line: a passage of the paper (`title`, `location.page`, `transcription`), the Lean declarations (`location.declaration`, `module`), the `relation` (`exactMatch`, `closeMatch`, `broadMatch`, `narrowMatch`, `hasPart`, `relatedMatch`, `noMatch`), and optionally `status`, `kind` and `note` |
 
-Other `.json` files in the folder are read as one annotation each, as the format allows. The Arena's paper page shows each result next to the declarations that state it, with the relation, and links each declaration to its source on the Core server (or on GitHub, for another library at a given version). Links are added through the `paper` task with a `Paper: <arXiv id>` line; the reviewers check the file's shape, and the code review scores each change against the [Paper handbook](../Reviewer/Code-Review/Paper-Handbook/Paper.md).
+Other `.json` files in the folder are read as one annotation each, as the format allows. The Arena's paper page shows each result next to the declarations that state it, with the relation, and links each declaration to its source on the Core server (or on GitHub, for another library at a given version). Links are added through the `paper` task with a `Paper: <arXiv id>` line; the reviewers check the file's shape, and the code review scores each change against the [Paper handbook](../Reviewer/handbooks/Paper/Paper.md).
 
 | Folder | What it is | Edit it to |
 | --- | --- | --- |

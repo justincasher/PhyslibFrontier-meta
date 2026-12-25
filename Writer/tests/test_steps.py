@@ -181,9 +181,9 @@ class ReviewBeforeCI(unittest.TestCase):
     """The agent reviews first, once the change builds, and runs the full CI after (agent.py, main.doesnt_build)."""
 
     def test_the_instructions_say_review_then_ci(self):
-        source = (Path(__file__).resolve().parents[1] / "writer" / "agent.py").read_text()
+        source = (Path(__file__).resolve().parents[1] / "prompts" / "agent.md").read_text()
         self.assertLess(source.index("Once it builds, call `review`"), source.index("Only then run `CI-check`"))
-        for prompt in (Path(__file__).resolve().parents[1] / "Tasks").glob("*/Prompt.md"):
+        for prompt in (Path(__file__).resolve().parents[1] / "prompts" / "tasks").glob("*.md"):
             text = prompt.read_text()
             if "`CI-check`" in text and "`review`" in text:
                 self.assertLess(text.index("`review`"), text.index("`CI-check`"), prompt)

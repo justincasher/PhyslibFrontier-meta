@@ -117,6 +117,7 @@ sys.excepthook = _stopped_quietly
 import agents  # noqa: E402 - after the hook, which covers their loading too
 import handbook  # noqa: E402
 import local_review  # noqa: E402
+import prompts  # noqa: E402
 import selfupdate  # noqa: E402
 from agent import Context, make_tools, system_prompt  # noqa: E402
 from agents.base import AgentError, Steps, Timeline, UsageLimit, clock_text  # noqa: E402
@@ -865,13 +866,7 @@ def resolve_task(tasks: dict, task_id: str, args) -> tuple[dict, str | None]:
 
 
 # Given to the agent when it carries on with its own change after the checks found something.
-CARRY_ON = """## Carrying on
-
-You have already worked on this change: the project folder holds your work so far, and \
-`<review_feedback>` says why it doesn't pass yet, from the same checks the reviewers run. Don't \
-start again. Read what's there, fix every point, then call `review` until it passes and run `CI-check` until it \
-passes, in that order, then \
-submit. Your title and description describe the whole change as it now stands."""
+CARRY_ON = prompts.text("carrying-on.md")   # Writer/prompts/carrying-on.md
 
 
 # The tasks `work` chooses from, and how often: questions first, then papers and
@@ -1299,7 +1294,7 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
     if works_on == "question":
         found = questions_in(workspace, main_rev)
         # Any ongoing question, solved or not: the question task improves a solved answer until it marks the
-        # question finished (Tasks/Question/Prompt.md).
+        # question finished (prompts/tasks/question.md).
         question_id = take(found, list(found), "ongoing, unclaimed question",
                        "There is no question `{0}` (no Questions/{0}/Question.md). See ./Writer/write questions.",
                        lambda i: found[i][0])
@@ -1395,7 +1390,7 @@ def _round(args, task_id, yes, cfg, reviewer_cfg, tasks, project_url, core, agen
     if task.get("prompt") and not task_prompt:
         log(f"Note: the task's prompt file {task['prompt']} doesn't exist; using its description only.")
     if revision:
-        task_prompt += "\n\n" + (WRITER / "Tasks" / "Revise" / "Prompt.md").read_text()
+        task_prompt += "\n\n" + (WRITER / "prompts" / "tasks" / "revise.md").read_text()
     # The writers' notes for each other: the question's or direction's Scratchpad.md, as it is on main.
     scratchpad = None
     if question or direction:

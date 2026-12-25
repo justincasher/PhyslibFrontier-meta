@@ -4,7 +4,7 @@
 # - Reviewer/reviewer.toml: the build command, the allowed dependency sources,
 #   and the review handbooks your change is scored against;
 # - Reviewer/CI-scripts: the checks the change must pass;
-# - Reviewer/Code-Review/*-Handbook: PhyslibFrontier's own handbook pages;
+# - Reviewer/handbooks/*: PhyslibFrontier's own handbook pages;
 # - Writer/tasks.toml: the tasks.
 # Your account and secrets are in Writer/.env and Writer/secrets/, written by ./Writer/setup.
 

@@ -23,8 +23,8 @@ services:
       # change's code itself.
       - /var/run/docker.sock:/var/run/docker.sock
       - ./reviewer.toml:/reviewer/reviewer.toml:ro
-      - ./Code-Review:/reviewer/Code-Review:ro
-      - ./Security-Checks:/reviewer/Security-Checks:ro
+      - ./prompts:/reviewer/prompts:ro       # the AI reviewers' instructions
+      - ./handbooks:/reviewer/handbooks:ro   # the review handbooks
       - ./CI-scripts:/reviewer/CI-scripts:ro
       - ./reviewer-keys:/reviewer/reviewer-keys:ro   # the servers listed for reviewer keys (servers.json)
       - ../Writer/tasks.toml:/writer/tasks.toml:ro

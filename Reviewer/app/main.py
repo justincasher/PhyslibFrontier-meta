@@ -558,6 +558,16 @@ class Reviewer:
         except GerritError as error:
             log(f"Couldn't note progress on change {change['_number']}: {error}")
 
+    def note_once(self, kind: str, change: dict, rev: str, tag: str, message: str) -> None:
+        """A note posted once for a patch set, however often its review is tried: one waiting for a key is tried
+        every round, and would otherwise post the same note each time."""
+        posted = self.state.data.setdefault(kind, {})
+        if rev in posted:
+            return
+        self.note(change, rev, tag, message)
+        posted[rev] = time.time()
+        self.state.save()
+
     def _held_problem(self, change: dict) -> str | None:
         """Why a change for a question, direction or paper may not be reviewed: another writer holds it, or None."""
         item = changelog.item_of(change)
@@ -625,6 +635,9 @@ class Reviewer:
         except NoKey as why:
             # Not the change's fault: it's reviewed again once there is a key, without counting as an attempt.
             log(f"Change {change['_number']} waits for a key: {why}.")
+            self.note_once("waiting", change, rev, changelog.STAGE,
+                           "Waiting: no trusted reviewer took the AI checks, and no reviewer key is free. The review "
+                           "carries on by itself once one is.")
         except ProviderError as error:
             # Nor this, most likely: the AI provider failed (the key now rests). Try again later, after longer
             # each time, and give up only after max_provider_errors of these.
@@ -666,7 +679,8 @@ class Reviewer:
         revision = change["revisions"][rev]
         patch_set = revision["_number"]
         log(f"Reviewing change {number}, patch set {patch_set}.")
-        self.note(change, rev, changelog.STARTED, f"Review started on patch set {patch_set}. Next: the security check.")
+        self.note_once("started", change, rev, changelog.STARTED,
+                       f"Review started on patch set {patch_set}. Next: the security check.")
         log_dir = LOGS / f"{number}-{patch_set}"
         votes = self.cfg["votes"]
         self.repo.fetch(revision["ref"], number)
@@ -708,15 +722,19 @@ class Reviewer:
         chosen, no_pages = (None, None) if arena_change else \
             self._chosen_handbooks(task, "question" if cleaned_question else None)
         if self.ai is None:
-            # A trusted reviewer was online: hand them the security check and the code review together, or
-            # do them here on a reviewer key if they don't take it or their answer can't be used.
-            if not arena_change and chosen and self._may_hand_off(change):
-                self.note(change, rev, changelog.STAGE, "Next: the security check and the code review, by a trusted "
-                                                        "reviewer on their own computer (the build and CI stay here).")
+            # A trusted reviewer was online: hand them the security check and the code review together (for
+            # PhyslibArena's change, which has no code, the security check alone: no handbook pages), or do them
+            # here on a reviewer key if they don't take it or their answer can't be used.
+            if (arena_change or chosen) and self._may_hand_off(change):
+                self.note(change, rev, changelog.STAGE,
+                          "Next: the security check, by a trusted reviewer on their own computer." if arena_change else
+                          "Next: the security check and the code review, by a trusted reviewer on their own computer "
+                          "(the build and CI stay here).")
                 self.ai = self.desk.hand_off({
                     "version": self.review_version, "change_number": number, "patch_set": patch_set,
                     "revision": rev, "change": described, "security_prompt": self.security_prompt,
-                    "code_prompt": self.code_review_prompt, "pages": chosen}, uploader(change), ReviewUnavailable)
+                    "code_prompt": self.code_review_prompt, "pages": {} if arena_change else chosen},
+                    uploader(change), ReviewUnavailable)
                 if self.ai is None:
                     # Not offered to a trusted reviewer again for a while: reviewed here, on a key.
                     self.state.data.setdefault("hand_off_failed", {})[rev] = time.time()
@@ -1108,7 +1126,7 @@ class Reviewer:
             rev, number = request.get("revision"), request.get("change")
             done = self.state.data["reviewed"].get(rev) if isinstance(rev, str) else None
             if done and no_vote(done.get("result")) and type(number) is int:
-                for kept in ("reviewed", "attempts", "provider_errors", "hand_off_failed"):
+                for kept in ("reviewed", "attempts", "provider_errors", "hand_off_failed", "started", "waiting"):
                     self.state.data.get(kept, {}).pop(rev, None)
                 self.state.save()
                 try:
@@ -1124,7 +1142,8 @@ class Reviewer:
                 pass
 
     def _prune(self) -> None:
-        """Forget hand-offs that failed long enough ago, and provider failures on patch sets long since replaced."""
+        """Forget hand-offs that failed long enough ago, provider failures on patch sets long since replaced, and
+        old notes posted once."""
         now = time.time()
         failed = self.state.data.get("hand_off_failed", {})
         for rev in [rev for rev, at in failed.items() if now - at > HAND_OFF_PAUSE]:
@@ -1132,6 +1151,10 @@ class Reviewer:
         errors = self.state.data.get("provider_errors", {})
         for rev in [rev for rev, entry in errors.items() if now - entry.get("next", now) > 86400]:
             del errors[rev]
+        for kind in ("started", "waiting"):   # notes posted once: a month is long past any review of it
+            posted = self.state.data.get(kind, {})
+            for rev in [rev for rev, at in posted.items() if now - at > 30 * 86400]:
+                del posted[rev]
 
     def _current_revision(self, change: dict) -> str | None:
         try:
